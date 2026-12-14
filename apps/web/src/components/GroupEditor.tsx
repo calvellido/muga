@@ -6,7 +6,7 @@ import { useMultiroom, useRegistry } from "../radio/hooks.ts";
 import type { MultiroomGroup, MultiroomSpeaker } from "../radio/multiroom.ts";
 import type { RadioSnapshot } from "../radio/types.ts";
 import { Icon } from "./Icon.tsx";
-import { LookForSpeakers } from "./LookForSpeakers.tsx";
+import { LookAgainLine, useLookAgain } from "./LookForSpeakers.tsx";
 
 type T = ReturnType<typeof useT>;
 
@@ -49,7 +49,10 @@ export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Pr
     () => new Set(group ? group.clients.map((s) => key(s.udn)) : []),
   );
   const title = useRef<HTMLHeadingElement>(null);
+  const look = useLookAgain();
   useEffect(() => title.current?.focus(), []);
+  // The speakers' lists may be a minute old: read them as the editor opens.
+  useEffect(() => void directory.refresh(true).catch(() => undefined), [directory]);
 
   if (!leader) return null;
   const leaderKey = key(leader.udn);
@@ -192,7 +195,10 @@ export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Pr
             const disabled = (reason !== undefined && !checked) || (!checked && full);
             const hint = reason ? t(reason[0], reason[1]) : note(speaker);
             return (
-              <label key={udn} className={`pick${disabled ? " pick--disabled" : ""}`}>
+              <label
+                key={udn}
+                className={`pick${disabled ? " pick--disabled" : ""}${look.added.has(udn) ? " pick--new" : ""}`}
+              >
                 <input
                   type="checkbox"
                   checked={checked}
@@ -206,7 +212,7 @@ export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Pr
               </label>
             );
           })}
-          <LookForSpeakers />
+          <LookAgainLine look={look} />
         </fieldset>
 
         {!creating && selected.size === 0 && <p className="hint">{t("groups.tooFew")}</p>}

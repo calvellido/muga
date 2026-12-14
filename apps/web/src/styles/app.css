@@ -1050,6 +1050,11 @@ input {
   animation: spin 0.8s linear infinite;
 }
 
+.spinner--small {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -1100,6 +1105,109 @@ input {
 .settings-card h3 {
   margin: 0;
   font-size: 1.05rem;
+}
+
+/* Troubleshooting: one row per fix, symptom on the left, its action on the right. */
+.fixes {
+  display: grid;
+}
+
+.fix {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 16px;
+  padding-block: 12px;
+}
+
+.fix + .fix {
+  border-block-start: 1px solid var(--border);
+}
+
+.fix:first-child {
+  padding-block-start: 0;
+}
+
+.fix__text {
+  display: grid;
+  gap: 2px;
+}
+
+.fix__text p,
+.fix__confirm p,
+.fix__footer {
+  margin: 0;
+}
+
+.fix__title {
+  font-weight: 650;
+}
+
+.fix__confirm,
+.fix__result {
+  grid-column: 1 / -1;
+}
+
+.fix__confirm {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+}
+
+.fix__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fix__result {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--accent-strong);
+}
+
+.fix__result--failed {
+  color: var(--danger);
+}
+
+.fix__footer {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--border);
+}
+
+/* An action that reads as part of a sentence. */
+.text-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-strong);
+  font: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.text-button:disabled {
+  color: var(--text-muted);
+  text-decoration: none;
+  cursor: default;
+}
+
+@media (max-width: 599px) {
+  .fix {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fix__action {
+    justify-self: start;
+  }
 }
 
 .chips {
@@ -1730,6 +1838,22 @@ input {
 .pick__note {
   font-size: 0.82rem;
   color: var(--text-muted);
+}
+
+/* A speaker that "Look for speakers again" just found. */
+.pick--new {
+  animation: found 2.4s ease-out;
+}
+
+@keyframes found {
+  from {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+}
+
+.look-again {
+  margin: 0;
 }
 
 /* A client's sources: choosing one makes it lead its group. */

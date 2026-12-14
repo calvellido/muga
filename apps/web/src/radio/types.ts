@@ -5,6 +5,7 @@ import type {
   NavOptions,
   NodeValue,
 } from "@muga/fsapi-core";
+import type { HistoryEvent, StatusReport } from "./diagnostics.ts";
 
 export interface RadioConfig {
   /** Stable id: the radio's `sys.info.radioId`, or its host when that is unavailable. */
@@ -102,19 +103,21 @@ export interface DabScanState {
   found: number;
 }
 
-/** A radio's playback state as it reported it, as node path and value pairs. */
-export interface StatusReport {
-  at: number;
-  entries: [string, string][];
-}
-
 export interface TroubleshootState {
   /** confirmGroup: the radio is in a multiroom group, and unsticking it waits for a yes. */
-  step: "idle" | "checking" | "confirmGroup" | "reconnecting" | "restarting" | "done" | "failed";
-  /** Read at the start of the last unstick. */
-  report: StatusReport | undefined;
+  step:
+    | "idle"
+    | "checking"
+    | "confirmGroup"
+    | "reconnecting"
+    | "restarting"
+    | "verifying"
+    | "done"
+    | "failed";
   /** The group's name, while asking. */
   groupName: string | undefined;
+  /** The last "Unstick speaker": the speaker before it and after. */
+  unstick: StatusReport | undefined;
 }
 
 export interface DeviceInfo {
@@ -311,5 +314,9 @@ export interface RadioContext {
   playbackChanged(): void;
   /** Re-read identity, sources and capabilities on the next poll (e.g. after a language change). */
   refreshInfo(): void;
+  /** What Muga saw happen to this radio lately, oldest first, for status reports. */
+  history(): HistoryEvent[];
+  /** Adds to `history`. */
+  note(text: string): void;
   now(): number;
 }

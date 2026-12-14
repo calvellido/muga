@@ -107,6 +107,27 @@ describe("FsapiClient", () => {
     expect(calls.map((c) => c.pathname.split("/")[2])).toEqual(["GET", "GET"]);
   });
 
+  it("names at most 10 nodes in a GET_MULTIPLE, as radios refuse more", async () => {
+    const { fetch, calls } = fakeFetch({
+      GET_MULTIPLE: (url) => {
+        const nodes = url.searchParams.getAll("node");
+        if (nodes.length > 10) return { status: 400 };
+        const inner = nodes
+          .map(
+            (n) =>
+              `<fsapiResponse><node>${n}</node><status>FS_OK</status><value><u8>1</u8></value></fsapiResponse>`,
+          )
+          .join("");
+        return { body: `<fsapiGetMultipleResponse>${inner}</fsapiGetMultipleResponse>` };
+      },
+    });
+    const client = new FsapiClient({ host: "192.0.2.10", fetch });
+    const paths = Array.from({ length: 12 }, (_, i) => `netRemote.sys.n${i}`);
+    const raw = await client.getMultipleRaw(paths);
+    expect(raw.size).toBe(12);
+    expect(calls.map((c) => c.searchParams.getAll("node").length)).toEqual([10, 2]);
+  });
+
   it("splits GET_ and SET_MULTIPLE that would be too long for a radio", async () => {
     // Like an ICD2018: HTTP 400 once the path and query pass about 385 characters.
     const tooLong = (url: URL) => url.pathname.length + url.search.length > 385;

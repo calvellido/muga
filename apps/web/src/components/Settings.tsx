@@ -1,8 +1,10 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { type MessageId, useT } from "../i18n/index.tsx";
+import { useOptionalPreferences } from "../preferences.tsx";
 import type { RadioController } from "../radio/controller.ts";
-import { useNow, useRegistry } from "../radio/hooks.ts";
+import { browserName, type ReportTarget, reportText } from "../radio/diagnostics.ts";
+import { useMultiroom, useNow, useRegistry } from "../radio/hooks.ts";
 import {
   currentZone,
   NAME_MAX_BYTES,
@@ -11,12 +13,12 @@ import {
   speakerPageUrl,
   zoneLabel,
 } from "../radio/settings.ts";
-import { reportText } from "../radio/troubleshoot.ts";
+import { reportTarget } from "../radio/troubleshoot.ts";
 import type { ClockSource, RadioSnapshot, UpdateCheck } from "../radio/types.ts";
 import { APP_VERSION } from "../version.ts";
 import { ChipGroup } from "./ChipGroup.tsx";
 import { Icon } from "./Icon.tsx";
-import { LookForSpeakers } from "./LookForSpeakers.tsx";
+import { RESULT_MS, useLookAgain } from "./LookForSpeakers.tsx";
 import { NetworkCard, PinCard } from "./NetworkSettings.tsx";
 
 interface Props {
@@ -472,95 +474,177 @@ function DeviceCard({ snapshot, controller }: Props) {
   );
 }
 
-/** "Unstick speaker" (`Troubleshooter`), and the status report it reads first. */
+/** "Unstick speaker", "Look for speakers again" and "Copy details" (`Troubleshooter`). */
 function TroubleshootCard({ snapshot, controller }: Props) {
   const t = useT();
-  const intl = useIntl();
-  const { step, report, groupName } = snapshot.troubleshoot;
-  const [copied, setCopied] = useState(false);
-  const busy = step === "checking" || step === "reconnecting" || step === "restarting";
-  const label: MessageId =
+  const registry = useRegistry();
+  const proxy = useOptionalPreferences()?.proxy;
+  const { groups } = useMultiroom();
+  const look = useLookAgain();
+  const { step, groupName, unstick } = snapshot.troubleshoot;
+  const [copy, setCopy] = useState<"idle" | "reading" | "copied" | "failed">("idle");
+  const id = snapshot.config.id;
+  const busy = ["checking", "reconnecting", "restarting", "verifying"].includes(step);
+  const finished = step === "done" || step === "failed";
+  const online = snapshot.connection === "online";
+
+  useEffect(() => {
+    if (!finished) return;
+    const timer = setTimeout(() => controller.troubleshoot.dismiss(), RESULT_MS);
+    return () => clearTimeout(timer);
+  }, [finished, controller]);
+  useEffect(() => {
+    if (copy !== "copied" && copy !== "failed") return;
+    const timer = setTimeout(() => setCopy("idle"), RESULT_MS);
+    return () => clearTimeout(timer);
+  }, [copy]);
+
+  /** The other saved speakers of its group, read for the report too. */
+  function groupTargets(): ReportTarget[] {
+    const group = groups.find((g) => [g.server, ...g.clients].some((s) => s.radioId === id));
+    if (!group) return [];
+    return [group.server, ...group.clients].flatMap((speaker) => {
+      const other = speaker.radioId !== id ? registry.controller(speaker.radioId) : undefined;
+      if (!other) return [];
+      const role = speaker === group.server ? "leader" : "member";
+      return [reportTarget(other.getSnapshot(), other.client, role)];
+    });
+  }
+
+  async function copyDetails() {
+    setCopy("reading");
+    const header = [
+      `Muga ${APP_VERSION} · ${browserName(navigator.userAgent)} · ${proxy ? "through the proxy" : "direct"}`,
+    ];
+    const text = controller.troubleshoot.report(groupTargets()).then((report) => {
+      const now = reportText(report, header);
+      return unstick
+        ? `${now}\n\n--- Last "Unstick speaker" ---\n${reportText({ ...unstick, history: [] }, [])}`
+        : now;
+    });
+    try {
+      // Written as the report arrives: the click still counts, though reading takes seconds.
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+        const blob = text.then((value) => new Blob([value], { type: "text/plain" }));
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+      } else {
+        await navigator.clipboard.writeText(await text);
+      }
+      setCopy("copied");
+    } catch {
+      setCopy("failed");
+    }
+  }
+
+  const unstickLabel: MessageId =
     step === "checking"
       ? "settings.troubleshoot.checking"
       : step === "reconnecting"
         ? "settings.troubleshoot.reconnecting"
         : step === "restarting"
           ? "settings.troubleshoot.restarting"
-          : "settings.troubleshoot.unstick";
-
-  async function copy() {
-    if (!report) return;
-    const { device } = snapshot.settings;
-    const text = reportText(report, [
-      ["Muga", APP_VERSION],
-      ["Speaker", snapshot.name],
-      ["Model", device?.model || snapshot.model],
-      ["Firmware", device?.version || snapshot.version],
-    ]);
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  }
+          : step === "verifying"
+            ? "settings.troubleshoot.verifying"
+            : "settings.troubleshoot.unstick";
 
   return (
     <div className="card settings-card">
       <h3>{t("settings.troubleshoot.title")}</h3>
-      <p className="hint">{t("settings.troubleshoot.hint")}</p>
-      <div className="update-check">
-        {step === "confirmGroup" ? (
-          <div role="alert" className="update-check">
-            <p>{t("settings.troubleshoot.group", { group: groupName || snapshot.name })}</p>
-            <div className="notice__actions">
-              <button
-                type="button"
-                className="button button--small"
-                onClick={() => void controller.troubleshoot.confirm()}
-              >
-                {t("settings.troubleshoot.unstick")}
-              </button>
-              <button
-                type="button"
-                className="button button--ghost button--small"
-                onClick={() => controller.troubleshoot.cancel()}
-              >
-                {t("settings.troubleshoot.cancel")}
-              </button>
-            </div>
+      <div className="fixes">
+        <div className="fix">
+          <div className="fix__text">
+            <p className="fix__title">{t("settings.troubleshoot.unstickTitle")}</p>
+            <p className="hint">{t("settings.troubleshoot.unstickHint")}</p>
           </div>
-        ) : (
-          <button
-            type="button"
-            className="button button--ghost button--small"
-            disabled={busy || snapshot.connection !== "online"}
-            onClick={() => void controller.troubleshoot.start()}
-          >
-            {t(label)}
-          </button>
-        )}
-        <p className="hint">{t("settings.troubleshoot.unstickHint")}</p>
-        {(step === "done" || step === "failed") && (
-          <p role="status">{t(`settings.troubleshoot.${step}`)}</p>
-        )}
-        {report && (
-          <p className="hint">
-            {t("settings.troubleshoot.report", {
-              time: intl.formatTime(report.at, { hour: "2-digit", minute: "2-digit" }),
-            })}{" "}
+          {step !== "confirmGroup" && (
             <button
               type="button"
-              className="button button--ghost button--small"
-              onClick={() => void copy()}
+              className="button button--ghost button--small fix__action"
+              disabled={busy || !online}
+              onClick={() => void controller.troubleshoot.start(groupTargets())}
             >
-              {t(copied ? "settings.troubleshoot.copied" : "settings.troubleshoot.copy")}
+              {busy && <span className="spinner spinner--small" aria-hidden="true" />}
+              {t(unstickLabel)}
             </button>
-          </p>
-        )}
+          )}
+          {step === "confirmGroup" && (
+            <div className="fix__confirm" role="alert">
+              <p>{t("settings.troubleshoot.group", { group: groupName || snapshot.name })}</p>
+              <div className="fix__buttons">
+                <button
+                  type="button"
+                  className="button button--small"
+                  onClick={() => void controller.troubleshoot.confirm()}
+                >
+                  {t("settings.troubleshoot.unstickAnyway")}
+                </button>
+                <button
+                  type="button"
+                  className="button button--ghost button--small"
+                  onClick={() => controller.troubleshoot.cancel()}
+                >
+                  {t("settings.troubleshoot.cancel")}
+                </button>
+              </div>
+            </div>
+          )}
+          {finished && (
+            <p
+              className={`fix__result${step === "failed" ? " fix__result--failed" : ""}`}
+              role="status"
+            >
+              <Icon name={step === "done" ? "check" : "alert"} size={16} />
+              {t(`settings.troubleshoot.${step}`)}
+            </p>
+          )}
+        </div>
+
+        <div className="fix">
+          <div className="fix__text">
+            <p className="fix__title">{t("settings.troubleshoot.lookTitle")}</p>
+            <p className="hint">{t("settings.troubleshoot.lookHint")}</p>
+          </div>
+          <button
+            type="button"
+            className="button button--ghost button--small fix__action"
+            disabled={look.status === "looking"}
+            onClick={look.look}
+          >
+            {look.status === "looking" && (
+              <span className="spinner spinner--small" aria-hidden="true" />
+            )}
+            {t(
+              look.status === "looking" ? "groups.lookAgain.looking" : "settings.troubleshoot.look",
+            )}
+          </button>
+          {look.status === "done" && (
+            <p className="fix__result" role="status">
+              <Icon name="check" size={16} />
+              {t("settings.troubleshoot.found", { count: look.found })}
+            </p>
+          )}
+        </div>
       </div>
-      <p className="hint">{t("settings.troubleshoot.lookHint")}</p>
-      <LookForSpeakers />
+
+      <p className="hint fix__footer">
+        <button
+          type="button"
+          className="text-button"
+          disabled={copy === "reading" || !online}
+          onClick={() => void copyDetails()}
+        >
+          {t(
+            copy === "reading"
+              ? "settings.troubleshoot.copying"
+              : copy === "copied"
+                ? "settings.troubleshoot.copied"
+                : copy === "failed"
+                  ? "settings.troubleshoot.copyFailed"
+                  : "settings.troubleshoot.copy",
+          )}
+        </button>{" "}
+        {t("settings.troubleshoot.copyHint")}
+      </p>
     </div>
   );
 }
