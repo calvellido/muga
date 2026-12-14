@@ -34,3 +34,21 @@ Muga works within what the radios' firmware offers. These changes to that firmwa
   - `GetMediaInfo` with the number of tracks;
   - `GetPositionInfo` with the current track, its duration and the elapsed time;
   - CD-Text as DIDL-Lite metadata in `TrackMetaData`.
+
+## A safe restart
+
+**What's missing.** No FSAPI node restarts a radio on its own. The only one that does, `sys.net.commitChanges`, applies whatever network settings are pending, and with a half-written change it once took a radio off the network until its front panel fixed it. So Muga's "Unstick" can only put a stuck speaker in standby and back on ([ADR 0020](adr/0020-troubleshooting-and-status-reports.md)), and a real restart still means unplugging it.
+
+**What would be enough.** A write-only node, for example `sys.reboot`, that restarts the radio with its current settings, as unplugging it does.
+
+## Finding each other across Wi-Fi bands
+
+**What's missing.** Speakers find each other only by SSDP multicast, and a speaker only adds to a group the speakers it found ([ADR 0008](adr/0008-multiroom-groups.md)). Many home routers don't pass multicast between their 2.4 GHz and 5 GHz bands, and band steering puts speakers on either. Then speakers on different bands can't be grouped, though everything after joining is unicast and would work. The radios also don't say which band or access point they're on, so an app can't explain it.
+
+**What would be enough**, any of these:
+
+- **Adding a speaker by address:** `group.addClient` taking an IP address, or a UDN the radio then looks up with a unicast SSDP search, so the server needn't have found it by multicast;
+- **Answering unicast discovery into the list:** a radio that receives a unicast M-SEARCH reply or NOTIFY from another speaker adds it to `multiroom.device.listAll`, so an app or a small relay at home can introduce speakers to each other;
+- **Reporting the connection:** the band, channel and access point address (BSSID) next to `sys.net.wlan.rssi`, so an app can say "these speakers are on different bands";
+- **Keeping to one band:** a setting to stay on 2.4 GHz, which every speaker in a home can reach.
+

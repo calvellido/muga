@@ -1,6 +1,6 @@
 # 0008: Multiroom groups
 
-Date: 2026-10-15, revised 2026-10-16 after two passes on real radios. Status: accepted.
+Date: 2026-10-15, revised 2026-10-16 after two passes on real radios, and 2026-12-14 after a home's speakers stopped finding each other. Status: accepted.
 
 ## Context
 
@@ -13,6 +13,8 @@ A multiroom group is one speaker, the **server**, streaming to up to four **clie
    - Lists lag behind group changes by up to a minute, while a radio's own `group.state`, `group.id`, `group.name` and `device.clientIndex` are right at once. So a saved speaker's group comes from its own nodes, in one GET_MULTIPLE (with its `listAllVersion`) every 10 s, and its list is read again when that version changes, or after 60 s anyway.
    - Speakers that aren't saved only appear in the lists, so their group is only as fresh as the lists.
    - A radio answering FS_NODE_DOES_NOT_EXIST has no multiroom and isn't asked again.
+   - **A failing list doesn't hide a speaker.** A radio that knows of no other speaker answers its list with FS_FAIL, while its own group nodes answer. It's kept, with its last list or none, and read again at the next check. Before 2.3.0 it was dropped, so it had no Group button and the others couldn't add it.
+   - The group editor reads every list as it opens, and "Look again" reads them on demand (ADR 0020).
    - A speaker changing source or power makes Muga read the group states again at once: either can move the whole group (decision 4).
 2. **Saved speakers are matched to list entries by identity, then by address.** A multiroom UDN ends with the same part as the radio id and the UPnP UDN (`sys.info.dmruuid`): the MAC address. Muga compares those parts without case or separators, and falls back to the IP address. Speakers in the lists that aren't connected to Muga can be connected in one tap, with the default PIN: discovery without SSDP. They have a dashed outline, in a group or under "On your network" (ADR 0009).
 3. **Group changes follow UNDOK, waits included.**
@@ -44,7 +46,17 @@ A multiroom group is one speaker, the **server**, streaming to up to four **clie
    - **Playback:** a client reports no source (`sys.mode` 0xFFFFFFFF) and no station name, so its page shows the server's playback; the server is polled at the fast rate while the page is open (`RadioController.watch`).
    - **Group notice:** a notice says which group it plays with, with "Open group" and "Leave group".
    - **Controls:** transport, menu and presets are hidden there, because the group is controlled through its server. Its sources are shown, to take the group over (decision 4).
-8. **Left for later:**
+8. **A leader only adds speakers it lists.** `group.addClient` with a speaker missing from the server's own list fails at once with FS_FAIL, though everything after joining goes straight between the two speakers (checked 2026-12-14). So:
+   - **The editor sets those speakers apart,** under "<leader> can't find these speakers", with why: speakers on different Wi-Fi bands sometimes can't find each other, and a router restart usually helps. Only speakers the leader lists are sent.
+   - **Another leader:** when creating a group, if another saved speaker lists the leader and all of those, "Lead from <name>" makes it the leader in place. It keeps the picks, adds the old leader as a member, and prefers a speaker whose source can be shared.
+   - **What a speaker lists** is `MultiroomDirectory.reach`: an FS_FAIL list counts as knowing nobody, and any other failure as not known.
+9. **A change goes as far as it can, and says what it couldn't do.**
+   - Every speaker that can be added is. After the first failure the server's list is read again, since the cached one can be a minute old, to tell "not in its list" from a refusal.
+   - A new group that nobody could join is removed again, so no speaker is left leading an empty group.
+   - The notice names who couldn't be added and why, and stays until dismissed.
+   - Group changes go into the speakers' history, for status reports (ADR 0020).
+10. **A speaker stuck in a group that's gone.** A saved speaker can stay a client of a group with no server, as when its server ungroups while it's out of reach. Its own page then says so, with "Leave group": `group.destroy` sent to that speaker itself, which ungroups it (its server can't any more). It shows only after two reads in a row, about 20 s, so a change in progress doesn't count.
+11. **Left for later:**
    - stereo pairs (`multichannel.*`), which none of the four radios tested supports: every `multichannel.*` node answers FS_NODE_DOES_NOT_EXIST, and no `dd.xml` lists the "wsa" feature UNDOK requires;
    - `multiroom.singlegroup.state`, whose meaning is unknown (doc 05 §10);
    - network optimisation (`device.transportOptimisation`), whose effect is unknown;
@@ -75,8 +87,30 @@ On 2026-10-16, with the user's permission, in two passes:
   - standby on a client (the Ruark) or on the server took all four with it, and switching either back on woke all four, still grouped.
 - **Moving between groups:** adding a client of one group to another group moved it, and the first group's server was left with no clients.
 - **A server with no source:** the ICD2018, with no source after being a client, accepted a client. Once, an SMRS30A1 in that state refused the Ruark, right after the Ruark's group had ended and while it was still switching to AUX in. That was probably timing, not a rule.
-- **Request length:** GET_MULTIPLE URLs past about 405 characters get HTTP 400 on all three. `FsapiClient` now splits long GET_/SET_MULTIPLE requests (ADR 0003).
+- **Request length:** GET_MULTIPLE requests got HTTP 400 on all three, put down at the time to URLs past about 405 characters. The real limit is 10 nodes per request, found on 2026-12-14 (ADR 0003).
 - **Standby:** the Ruark reports `group.streamable` FALSE in standby, with no source.
+
+On 2026-12-14, with the user's permission, on the same four radios, firmware unchanged:
+- **The symptom:** after a power cut, a speaker playing Spotify couldn't be grouped with two others. The speakers' lists had split into two pairs that didn't list each other.
+- **The cause: Wi-Fi bands.**
+  - The home has one dual-band router with one network name on both bands and band steering.
+  - The router's client list put two speakers on 2.4 GHz and two on 5 GHz, matching the pairs.
+  - Listening for SSDP on each band, a computer heard only the speakers on its own band: the router doesn't pass multicast between its bands, nor between Wi-Fi and wired.
+  - Only discovery is multicast. Joining (UDP 10002), control (TCP 10003), clock (SNTP) and audio (UDP 10006) are unicast, and cross bands.
+  - The radios don't report their band. Their scans list one entry per access point and band, with no signal strength or address.
+- **Adding:** a server added a speaker in its list, and refused two that weren't, at once, with FS_FAIL. Nothing changed on them.
+- **What didn't help:**
+  - Unstick, and unplugging a speaker: each came back with the same pair;
+  - joining the other scan entry of the same network name (`selectAP` and `commitChanges`): the speaker came back on the same band, so it only picks the name;
+  - turning the router's IGMP snooping on: no change.
+- **What did:** restarting the router put all four on 2.4 GHz, and every speaker listed every other. Band steering may split them again later.
+- **The router's Wi-Fi 7 multi-link network (MLO):**
+  - The speakers (802.11n) can't use it and still join one band.
+  - With it on, multicast from 2.4 GHz reached both bands, but from the two speakers on 5 GHz it reached nobody. Those two then didn't list each other, while the 2.4 GHz speakers listed everyone and could lead a group with all of them.
+  - A 5 GHz speaker, on and playing, led a group with a 2.4 GHz one.
+  - Three attempts with a 5 GHz leader in standby and with no source, sent as raw requests rather than through Muga, ended with the member joined but never attached. Why isn't known.
+- **Stuck members:** each of those attempts left the member a client of a group that was gone. `removeClient` on the server failed. `group.destroy` on the member itself ungrouped it (decision 10).
+- **A leftover list entry is enough:** a server added a speaker it still listed from earlier, though that speaker's own discovery reached nobody.
 
 ## The simulator
 
@@ -86,4 +120,5 @@ These parts are approximations or options:
 
 - Volumes aren't converted between scales: every simulated speaker has the same steps.
 - `listAll` reports simulated speakers as `127.0.0.1:<port>`, since they share one address.
-- `listDelayMs` delays list updates, and `sees` hides speakers from each other's lists, as the real radios did.
+- `listDelayMs` delays list updates, and `sees` hides speakers from each other's lists, as the real radios did. A server refuses to add a speaker its list doesn't show.
+- A client can ungroup itself with `group.destroy`, and `network.strand()` leaves one a client of a group that's gone (decision 10).

@@ -37,10 +37,11 @@ Muga isn't affiliated with or endorsed by Frontier Smart or any radio vendor.
 - ⭐ **Presets**: recall them, save what's playing, delete and reorder (where the radio allows it).
 - 📻 **FM tuner**: a dial, one-step buttons, and seek to the next station.
 - 📶 **DAB scan**, with progress. Stations that can no longer be received are removed afterwards.
-- 🏠 **Multiroom groups**: group speakers so they play the same thing in sync, with a group volume and a volume for each speaker. Add and remove speakers, rename, put the whole group in standby, or ungroup.
+- 🏠 **Multiroom groups**: group speakers so they play the same thing in sync, with a group volume and a volume for each speaker. Add and remove speakers, rename, put the whole group in standby, or ungroup. Muga shows which speakers the leader can reach, and offers another leader when one reaches them all.
 - 🔎 **Finds your speakers**: "Find speakers" looks for radios on your network, so there's no IP address to type. And when your router gives a speaker a new address, Muga finds it again.
 - ⚙️ **Settings**: name, sleep timer, equalizer, the radio's own menu language, clock and time zone, streaming quality, and the speaker's PIN.
 - 🌐 **Network**: how each speaker is connected, with its address and Wi-Fi signal. Move it to another Wi-Fi network or to a fixed address, and keep it reachable in standby.
+- 🩺 **Troubleshooting**: "Unstick" a speaker that says it's playing but stays silent, look for speakers again, and copy a detailed status report to share when something goes wrong.
 - ℹ️ **Device info**: model, firmware, whether the radio has found a software update, and a link to the speaker's own web page.
 - 📱 **Phone and desktop**, light or dark, and it installs as an app.
 - 🌍 **English and Spanish**: your browser's language, or the one you pick in Muga settings.
@@ -61,6 +62,8 @@ Muga isn't affiliated with or endorsed by Frontier Smart or any radio vendor.
 From then on the app works without the website. It talks straight to your radios on your network, and only checks the website for updates.
 
 In Safari or Firefox, and on an iPhone or iPad, see [Where it works](#-where-it-works).
+
+If a speaker can't join a group, the group editor says why. Usually the speakers are on different Wi-Fi bands (2.4 and 5 GHz), and the router doesn't let them find each other across bands. Restarting the router usually brings them back together ([ADR 0008](docs/adr/0008-multiroom-groups.md)).
 
 New features land at muga.calvellido.es first. **Muga 1**, the version with UNDOK parity, stays frozen at **[muga.calvellido.es/1/](https://muga.calvellido.es/1/)** in case anything goes wrong in the main one. It keeps its own speakers and settings, and installs as its own app.
 
@@ -143,7 +146,7 @@ const modes = await radio.listAllItems("netRemote.sys.caps.validModes");
 
 - FSAPI is plain HTTP, with the PIN in the URL; the default PIN is `1234`. The radios answer with `Access-Control-Allow-Origin: *`, which is what makes a web app without a server possible ([ADR 0001](docs/adr/0001-hubless-direct-transport-first.md)).
 - Browsing and presets move the radio's menu (`nav.state`, `nav.action.*`). That's harmless, but someone using the radio's own menu at the same time will see it jump, as with UNDOK.
-- Plain GET/SET needs no session. `muga watch` and `NotificationSession` create the radio's **single** session, so other controllers (such as UNDOK) lose live updates while they run.
+- Plain GET/SET needs no session. `muga watch` and `NotificationSession` create the radio's **single** session, so other controllers (such as UNDOK) lose live updates while they run. "Unstick" takes the session and gives it up at once, to end one another app left behind ([ADR 0020](docs/adr/0020-troubleshooting-and-status-reports.md)).
 - Group changes are SETs on the group's lead speaker, and every speaker in the group follows them. `muga groups` only reads.
 - Writes are checked against the catalog and refused locally if they're invalid. Don't point automated tests at real radios for factory reset, firmware updates or network settings.
 
@@ -174,6 +177,7 @@ Muga has been checked on these radios. Others with the same Frontier Silicon pla
 - ✅ Finds speakers on the network, and follows them when their address changes
 - ✅ English and Spanish, and Muga settings for the language and theme
 - ✅ Network settings and the speaker's PIN
+- ✅ Troubleshooting: unstick a speaker, and detailed status reports
 - 🔜 Firmware updates and a carefully guarded factory reset
 - ⏸️ Stereo pairs and Bluetooth settings, for radios that support them (none of the tested ones does)
 - ✅ Safari, Firefox and the iPhone from the website, through a proxy at home
