@@ -35,15 +35,50 @@ export type MultiroomTask = "create" | "edit" | "dissolve" | "leave";
 
 const key = (udn: string) => udn.trim().toUpperCase();
 
+/** A speaker a group change couldn't add. */
+export interface FailedSpeaker {
+  name: string;
+  /** The server didn't list it: radios only add speakers they list. */
+  unseen: boolean;
+}
+
+export interface MultiroomError extends ActionError {
+  /** The group's server, by name, when speakers couldn't be added. */
+  server?: string;
+  /** Speakers that couldn't be added; the rest of the change went ahead. */
+  failed?: FailedSpeaker[];
+  /** Nobody could be added, so the new group was removed again. */
+  undone?: boolean;
+}
+
+/** A saved speaker still a client of a group whose server is gone. */
+export interface StaleMembership {
+  radioId: string;
+  groupName: string;
+}
+
 export interface MultiroomSnapshot {
   /** unsupported: none of the saved speakers that answered has multiroom. */
   status: "idle" | "loading" | "ready" | "unsupported" | "error";
   /** Every multiroom speaker the network reports, saved or not. */
   speakers: MultiroomSpeaker[];
   groups: MultiroomGroup[];
+  /** Seen on two reads in a row, so a change in progress doesn't count. */
+  stale: StaleMembership[];
   /** A group change is being applied. */
   busy: { task: MultiroomTask; groupId: string | undefined } | undefined;
-  lastError: ActionError | undefined;
+  lastError: MultiroomError | undefined;
+}
+
+/** Some speakers couldn't be added; carries which, for `lastError`. */
+class AddError extends Error {
+  constructor(
+    readonly server: string,
+    readonly failed: FailedSpeaker[],
+    readonly undone: boolean,
+  ) {
+    super(failed.map((f) => f.name).join(", "));
+  }
 }
 
 /** What the directory needs from the speaker registry. */
@@ -101,12 +136,17 @@ export function matchSpeaker(
   return ip ? radios.find((r) => address(r.config.host) === ip)?.config.id : undefined;
 }
 
-function toActionError(action: string, error: unknown, at: number): ActionError {
+function toActionError(action: string, error: unknown, at: number): MultiroomError {
+  const failed =
+    error instanceof AddError
+      ? { server: error.server, failed: error.failed, undone: error.undone }
+      : {};
   return {
     action,
     kind: isFsapiError(error) ? error.kind : "unknown",
     message: error instanceof Error ? error.message : String(error),
     at,
+    ...failed,
   };
 }
 
@@ -127,6 +167,7 @@ export class MultiroomDirectory {
     status: "idle",
     speakers: [],
     groups: [],
+    stale: [],
     busy: undefined,
     lastError: undefined,
   };
@@ -134,11 +175,21 @@ export class MultiroomDirectory {
   private readonly opts: Required<Omit<MultiroomDirectoryOptions, "waits">> & {
     waits: MultiroomOptions;
   };
-  /** Per saved speaker that answered: its own group state and its list. */
+  /**
+   * Per saved speaker that answered: its own group state, its list, and the speakers it lists
+   * (UDN keys; empty when its list fails, as a radio that knows of nobody answers FS_FAIL).
+   */
   private readonly known = new Map<
     string,
-    { own: GroupState; devices: MultiroomDevice[]; listedAt: number }
+    {
+      own: GroupState;
+      devices: MultiroomDevice[];
+      listedAt: number;
+      sees: ReadonlySet<string> | undefined;
+    }
   >();
+  /** Reads in a row on which a saved speaker was a client of a group with no server. */
+  private readonly orphaned = new Map<string, number>();
   /** Radios that answered without multiroom nodes. */
   private readonly without = new Set<string>();
   private running = false;
@@ -214,6 +265,14 @@ export class MultiroomDirectory {
     return this.snapshot.speakers.find((s) => s.radioId === radioId);
   }
 
+  /**
+   * The speakers (by UDN, upper case) a saved speaker lists, which are the only ones it can add
+   * to a group it serves. Undefined when unknown (not read yet, or not saved).
+   */
+  reach(radioId: string | undefined): ReadonlySet<string> | undefined {
+    return radioId ? this.known.get(radioId)?.sees : undefined;
+  }
+
   nameTaken(name: string, exceptGroupId?: string): boolean {
     return this.snapshot.groups.some((g) => g.id !== exceptGroupId && g.name === name.trim());
   }
@@ -230,7 +289,12 @@ export class MultiroomDirectory {
     if (!server) return Promise.resolve(false);
     return this.task("create", undefined, async () => {
       await createGroup(server.client, name.trim(), this.opts.waits);
-      for (const udn of clientUdns) await addToGroup(server.client, udn, this.opts.waits);
+      const failed = await this.addAll(server.client, serverId, clientUdns);
+      // An empty group is no use, and Muga would show this speaker leading nobody.
+      const undone = failed.length === clientUdns.length;
+      if (undone) await destroyGroup(server.client, this.opts.waits);
+      this.noteChange(serverId, name.trim(), clientUdns, failed, undone);
+      if (failed.length > 0) throw new AddError(server.getSnapshot().name, failed, undone);
     });
   }
 
@@ -254,17 +318,22 @@ export class MultiroomDirectory {
       if (name !== group.name) {
         await destroyGroup(server, this.opts.waits);
         await createGroup(server, name, this.opts.waits);
-        for (const udn of desired) await addToGroup(server, udn, this.opts.waits);
+        const failed = await this.addAll(server, group.server.radioId, [...desired]);
+        const undone = failed.length === desired.size;
+        if (undone) await destroyGroup(server, this.opts.waits);
+        this.noteChange(group.server.radioId, name, [...desired], failed, undone);
+        if (failed.length > 0) throw new AddError(group.server.name, failed, undone);
         return;
       }
       const current = new Set(group.clients.map((c) => key(c.udn)));
-      for (const udn of desired) {
-        if (!current.has(udn)) await addToGroup(server, udn, this.opts.waits);
-      }
+      const added = [...desired].filter((udn) => !current.has(udn));
+      const failed = await this.addAll(server, group.server.radioId, added);
       for (const client of group.clients) {
         if (!desired.has(key(client.udn)))
           await removeFromGroup(server, client.udn, this.opts.waits);
       }
+      if (added.length > 0) this.noteChange(group.server.radioId, name, added, failed, false);
+      if (failed.length > 0) throw new AddError(group.server.name, failed, false);
     });
   }
 
@@ -288,7 +357,81 @@ export class MultiroomDirectory {
     );
   }
 
+  /**
+   * Ungroups a saved speaker still set as a client of a group whose server is gone, which its
+   * server can't do any more (see `stale`).
+   */
+  leaveStale(radioId: string): Promise<boolean> {
+    const controller = this.host.controller(radioId);
+    if (!controller) return Promise.resolve(false);
+    return this.task("leave", undefined, async () => {
+      await destroyGroup(controller.client, this.opts.waits);
+      controller.note("left a group that no longer exists");
+    });
+  }
+
   // Internals
+
+  /**
+   * Adds each speaker, carrying on past failures; returns the ones that couldn't be added. After
+   * a failure the server's list is read again, since a cached one can be a minute old.
+   */
+  private async addAll(
+    server: FsapiClient,
+    serverId: string | undefined,
+    udns: readonly string[],
+  ): Promise<FailedSpeaker[]> {
+    let sees = this.reach(serverId);
+    let reread = false;
+    const failed: FailedSpeaker[] = [];
+    for (const udn of udns) {
+      try {
+        await addToGroup(server, udn, this.opts.waits);
+      } catch (error) {
+        if (!isFsapiError(error, "status")) throw error;
+        if (!reread) {
+          reread = true;
+          sees = await readMultiroomDevices(server).then(
+            (devices) => new Set(devices.map((d) => key(d.udn))),
+            (listError) =>
+              isFsapiError(listError, "status") && listError.fsStatus === "FS_FAIL"
+                ? new Set<string>()
+                : sees,
+          );
+        }
+        failed.push({ name: this.nameOf(udn), unseen: sees !== undefined && !sees.has(key(udn)) });
+      }
+    }
+    return failed;
+  }
+
+  private nameOf(udn: string): string {
+    const speaker = this.snapshot.speakers.find((s) => key(s.udn) === key(udn));
+    return speaker?.name || speaker?.ip || udn;
+  }
+
+  /** What a change did, in the history of the speakers it involved (status reports). */
+  private noteChange(
+    serverId: string | undefined,
+    name: string,
+    udns: readonly string[],
+    failed: readonly FailedSpeaker[],
+    undone: boolean,
+  ): void {
+    const server = serverId ? this.host.controller(serverId) : undefined;
+    const serverName = server?.getSnapshot().name ?? "";
+    const missing = new Set(failed.map((f) => f.name));
+    const added = udns.map((udn) => this.nameOf(udn)).filter((n) => !missing.has(n));
+    if (added.length > 0) server?.note(`group "${name}": added ${added.join(", ")}`);
+    for (const f of failed) {
+      const why = f.unseen ? "not in its list" : "refused";
+      server?.note(`group "${name}": couldn't add ${f.name} (${why})`);
+      const speaker = this.snapshot.speakers.find((s) => s.name === f.name);
+      const member = speaker?.radioId ? this.host.controller(speaker.radioId) : undefined;
+      member?.note(`couldn't join "${name}" led by ${serverName}`);
+    }
+    if (undone) server?.note(`group "${name}" removed again: nobody could be added`);
+  }
 
   private clientFor(speaker: MultiroomSpeaker): FsapiClient {
     const controller = speaker.radioId ? this.host.controller(speaker.radioId) : undefined;
@@ -368,16 +511,13 @@ export class MultiroomDirectory {
             previous.own.listVersion === own.listVersion &&
             now - previous.listedAt < this.opts.maxAgeMs;
           if (fresh) {
-            this.known.set(radioId, {
-              own,
-              devices: previous.devices,
-              listedAt: previous.listedAt,
-            });
+            this.known.set(radioId, { ...previous, own });
             return;
           }
           try {
             const devices = await readMultiroomDevices(source.client);
-            this.known.set(radioId, { own, devices, listedAt: now });
+            const sees = new Set(devices.map((d) => key(d.udn)));
+            this.known.set(radioId, { own, devices, listedAt: now, sees });
           } catch (error) {
             // No list at all: no multiroom (below).
             if (!isFsapiError(error) || error.fsStatus === "FS_NODE_DOES_NOT_EXIST") throw error;
@@ -388,6 +528,7 @@ export class MultiroomDirectory {
               own,
               devices: previous?.devices ?? [],
               listedAt: Number.NEGATIVE_INFINITY,
+              sees: error.fsStatus === "FS_FAIL" ? new Set() : previous?.sees,
             });
           }
         } catch (error) {
@@ -406,6 +547,27 @@ export class MultiroomDirectory {
       return;
     }
     this.remap();
+    this.findStale();
+  }
+
+  /** Saved speakers that stay clients of a group with no server: one read could be mid-change. */
+  private findStale(): void {
+    const { speakers } = this.snapshot;
+    const served = new Set(speakers.filter((s) => s.role === "SERVER").map((s) => s.groupId));
+    const orphans = speakers.filter(
+      (s) => s.radioId !== undefined && s.role === "CLIENT" && s.groupId && !served.has(s.groupId),
+    );
+    const counts = new Map<string, number>();
+    for (const s of orphans) {
+      const id = s.radioId ?? "";
+      counts.set(id, (this.orphaned.get(id) ?? 0) + 1);
+    }
+    this.orphaned.clear();
+    for (const [id, count] of counts) this.orphaned.set(id, count);
+    const stale = orphans
+      .filter((s) => (counts.get(s.radioId ?? "") ?? 0) >= 2)
+      .map((s) => ({ radioId: s.radioId ?? "", groupName: s.groupName }));
+    if (JSON.stringify(stale) !== JSON.stringify(this.snapshot.stale)) this.update({ stale });
   }
 
   private remap(): void {

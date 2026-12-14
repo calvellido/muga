@@ -1,4 +1,9 @@
-import { type FsapiClient, isFsapiError, type ScalarPath } from "@muga/fsapi-core";
+import {
+  type FsapiClient,
+  isFsapiError,
+  readMultiroomDevices,
+  type ScalarPath,
+} from "@muga/fsapi-core";
 
 /** A speaker to read for a status report: the one in trouble, or a member of its group. */
 export interface ReportTarget {
@@ -30,6 +35,8 @@ export interface Reading {
 }
 
 export interface SpeakerReport extends Omit<ReportTarget, "client"> {
+  /** The speakers it lists, the only ones it can add to a group, or why its list failed. */
+  sees: string[] | { error: string } | undefined;
   first: Reading;
   /** Read a few seconds after `first`, so counters become rates. */
   second: Reading | undefined;
@@ -129,6 +136,7 @@ export async function readReport(
 ): Promise<StatusReport> {
   const at = options.now();
   const firsts = await Promise.all(targets.map((t) => readSpeaker(t.client, options.now)));
+  const lists = await Promise.all(targets.map((t) => readSees(t.client)));
   await sleep(options.gapMs);
   const seconds = await Promise.all(
     targets.map((t, i) =>
@@ -139,11 +147,23 @@ export async function readReport(
     at,
     speakers: targets.map(({ client: _, ...target }, i) => ({
       ...target,
+      sees: lists[i],
       first: firsts[i] ?? { at, values: {}, debug: {}, error: "unread" },
       second: seconds[i],
     })),
     history,
   };
+}
+
+/** Names in its multiroom list; undefined for a radio without multiroom. */
+async function readSees(client: FsapiClient): Promise<SpeakerReport["sees"]> {
+  try {
+    return (await readMultiroomDevices(client)).map((d) => d.name || d.ip);
+  } catch (error) {
+    if (isFsapiError(error, "status") && error.fsStatus === "FS_NODE_DOES_NOT_EXIST")
+      return undefined;
+    return { error: isFsapiError(error) ? (error.fsStatus ?? error.kind) : String(error) };
+  }
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -333,6 +353,9 @@ export function reportText(report: StatusReport, header: readonly string[]): str
     for (const line of readingLines(speaker, speaker.first, speaker.second)) {
       lines.push(`  ${line}`);
     }
+    const { sees } = speaker;
+    if (Array.isArray(sees)) lines.push(`  Sees: ${sees.length > 0 ? sees.join(", ") : "nobody"}`);
+    else if (sees) lines.push(`  Sees: nobody (its list failed: ${sees.error})`);
   }
   const [speaker] = report.speakers;
   if (report.after && speaker) {

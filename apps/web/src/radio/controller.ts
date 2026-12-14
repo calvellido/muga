@@ -689,7 +689,8 @@ export class RadioController {
     }
   }
 
-  private note(text: string): void {
+  /** Adds to what Muga saw happen to this radio, for status reports. */
+  note(text: string): void {
     this.events.push({ at: this.opts.now(), text });
     if (this.events.length > HISTORY_SIZE) this.events.shift();
   }

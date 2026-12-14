@@ -28,6 +28,11 @@ export interface MultiroomNetwork {
   /** Multiroom UDNs of the speakers on the network, in the order they joined. */
   readonly speakers: readonly string[];
   join(speaker: MultiroomSpeakerInfo): MultiroomLink;
+  /**
+   * Leaves a client set as a member of its group while the rest of the group ends, as when its
+   * server ungroups while it's out of reach. Seen on real radios (2026-12-14).
+   */
+  strand(clientUdn: string): void;
 }
 
 export interface MultiroomNetworkOptions {
@@ -40,7 +45,7 @@ export interface MultiroomNetworkOptions {
   listDelayMs?: number;
   /**
    * Whether `viewer` lists `speaker` (multiroom UDNs). Default: every speaker lists every other.
-   * Real radios each knew only some of the others.
+   * Real radios each knew only some of the others, and a server can only add a speaker it lists.
    */
   sees?: (viewer: string, speaker: string) => boolean;
 }
@@ -304,6 +309,8 @@ export function createMultiroomNetwork(options: MultiroomNetworkOptions = {}): M
         if (protocol(client) !== protocol(member)) return "FS_FAIL";
         if (client.group === serving) return undefined;
         if (serving.clients.length >= MAX_GROUP_CLIENTS) return "FS_FAIL";
+        // Real radios only add a speaker they list themselves (2026-12-14).
+        if (!sees(member.udn, client.udn)) return "FS_FAIL";
         join(serving, client);
         return undefined;
       }
@@ -316,8 +323,10 @@ export function createMultiroomNetwork(options: MultiroomNetworkOptions = {}): M
       case "netRemote.multiroom.group.destroy":
         write(member, path, 0);
         if (value !== 1) return undefined;
-        if (!serving) return "FS_FAIL";
-        dissolve(serving);
+        if (serving) dissolve(serving);
+        // A client ungroups itself; real radios accept this from a stranded one.
+        else if (group) detach(member);
+        else return "FS_FAIL";
         return undefined;
       case "netRemote.multiroom.group.state":
       case "netRemote.multiroom.group.becomeServer":
@@ -358,6 +367,15 @@ export function createMultiroomNetwork(options: MultiroomNetworkOptions = {}): M
   return {
     get speakers() {
       return members.map((m) => m.udn);
+    },
+    strand(clientUdn) {
+      const client = members.find((m) => m.udn === clientUdn);
+      const group = client?.group;
+      if (!client || !group || group.server === client) return;
+      for (const other of group.clients) if (other !== client) detach(other);
+      group.server.group = undefined;
+      group.clients = [client];
+      publish();
     },
     join(info) {
       const member: Member = {

@@ -1856,6 +1856,41 @@ input {
   margin: 0;
 }
 
+/* Speakers the leader doesn't list: radios can't add them, so they're set apart. */
+.unreachable {
+  display: grid;
+  gap: 8px;
+  padding-block-start: 12px;
+  margin-block-start: 4px;
+  border-block-start: 1px solid var(--border);
+}
+
+.unreachable__title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--text-muted);
+}
+
+.unreachable .hint {
+  margin: 0;
+}
+
+.unreachable__fix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+}
+
+.unreachable__fix .hint {
+  flex: 1 1 12rem;
+  color: var(--text);
+}
+
 /* A client's sources: choosing one makes it lead its group. */
 .card-title {
   margin: 0;

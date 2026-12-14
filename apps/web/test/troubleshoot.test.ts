@@ -21,7 +21,7 @@ describe("unstick speaker", () => {
 
     const steps = sim.requests
       .slice(before)
-      .filter((r) => r.verb !== "GET" && r.verb !== "GET_MULTIPLE")
+      .filter((r) => !["GET", "GET_MULTIPLE", "LIST_GET_NEXT"].includes(r.verb))
       .map((r) => `${r.verb} ${r.node ?? ""}`.trim());
     expect(steps).toEqual([
       "CREATE_SESSION",
@@ -108,6 +108,7 @@ describe("report text", () => {
         firmware: "V2.13.21c",
         modes: { 4: "Spotify" },
         volumeSteps: 32,
+        sees: ["Living room", "Bedroom"],
         first: reading(0, 1_000),
         second: reading(3_000, 1_000),
       },
@@ -123,6 +124,7 @@ describe("report text", () => {
     expect(text).toContain("Power on · no source of its own · PLAYING · volume 12/31 · not muted");
     expect(text).toContain('Multiroom: member of "Group 1" (member 0)');
     expect(text).toContain("receiving 0/s · 1000 received · 355 lost · clock in sync");
+    expect(text).toContain("Sees: Living room, Bedroom");
     expect(text).toContain('After "Unstick speaker" (21:44:00):');
     expect(text).toContain("21:42:00 offline");
   });

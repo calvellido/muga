@@ -2,7 +2,7 @@ import { MAX_GROUP_CLIENTS } from "@muga/fsapi-core";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { type MessageValues, useT } from "../i18n/index.tsx";
 import type { RadioController } from "../radio/controller.ts";
-import { useMultiroom, useRegistry } from "../radio/hooks.ts";
+import { useMultiroom, useRadio, useRegistry } from "../radio/hooks.ts";
 import type { MultiroomGroup, MultiroomSpeaker } from "../radio/multiroom.ts";
 import type { RadioSnapshot } from "../radio/types.ts";
 import { Icon } from "./Icon.tsx";
@@ -11,7 +11,7 @@ import { LookAgainLine, useLookAgain } from "./LookForSpeakers.tsx";
 type T = ReturnType<typeof useT>;
 
 interface Props {
-  /** The speaker that leads (or will lead) the group. */
+  /** The speaker that leads the group, or will unless another is chosen to lead a new one. */
   snapshot: RadioSnapshot;
   controller: RadioController;
   /** Absent: a new group led by `snapshot`'s speaker. */
@@ -33,13 +33,26 @@ export function nextGroupName(t: T, taken: (name: string) => boolean): string {
 
 /**
  * Picks the speakers of a group and its name. Speakers that can't join say why: another
- * multiroom version, a stereo pair, leading another group, or a full group.
+ * multiroom version, a stereo pair, leading another group, or a full group. Speakers the leader
+ * doesn't list are set apart, since radios only add speakers they list; a new group can be led
+ * from a speaker that lists them all instead.
  */
-export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Props) {
+export function GroupEditor({
+  snapshot: page,
+  controller: pageController,
+  group,
+  onClose,
+  onDone,
+}: Props) {
   const t = useT();
   const id = useId();
-  const { multiroom: directory } = useRegistry();
+  const registry = useRegistry();
+  const { multiroom: directory } = registry;
   const { speakers, busy } = useMultiroom();
+  // A new group may be led from another speaker (`leadFrom`); an existing one keeps its server.
+  const [leaderId, setLeaderId] = useState(page.config.id);
+  const chosen = useRadio(group ? undefined : leaderId);
+  const { snapshot, controller } = chosen ?? { snapshot: page, controller: pageController };
   const leader = group?.server ?? speakers.find((s) => s.radioId === snapshot.config.id);
   const [name, setName] = useState(
     () => group?.name ?? nextGroupName(t, (n) => directory.nameTaken(n)),
@@ -59,7 +72,6 @@ export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Pr
   const creating = !group;
   const others = speakers.filter((s) => key(s.udn) !== leaderKey);
   const trimmed = name.trim();
-  const full = selected.size >= MAX_GROUP_CLIENTS;
   const mode = snapshot.modes.find((m) => m.key === snapshot.modeKey);
   // Only a new group needs the leader's source to be shareable; a group already plays one.
   const unshareable = creating && mode?.streamable === 0;
@@ -67,13 +79,56 @@ export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Pr
   const renamed = !creating && trimmed !== "" && trimmed !== group.name;
   const working = busy !== undefined;
   const current = group ? group.clients.map((s) => key(s.udn)) : [];
+  // Radios only add speakers they list (ADR 0008); a group's own clients are there already.
+  const reach = directory.reach(leader.radioId);
+  const reachable = (s: MultiroomSpeaker) =>
+    reach === undefined || reach.has(key(s.udn)) || current.includes(key(s.udn));
+  const listed = others.filter(reachable);
+  const unreachable = others.filter((s) => !reachable(s));
+  const better = creating && unreachable.length > 0 ? betterLeader() : undefined;
+  // A picked speaker the leader stopped listing would only fail: it isn't sent.
+  const picked = [...selected].filter((udn) => listed.some((s) => key(s.udn) === udn));
+  const full = picked.length >= MAX_GROUP_CLIENTS;
   const membersChanged =
-    selected.size !== current.length || current.some((udn) => !selected.has(udn));
+    picked.length !== current.length || current.some((udn) => !picked.includes(udn));
   const canSubmit =
     !working &&
     trimmed !== "" &&
     !unshareable &&
-    (creating ? selected.size > 0 : membersChanged || renamed);
+    (creating ? picked.length > 0 : membersChanged || renamed);
+
+  /**
+   * A saved speaker, free to lead, that lists the leader and every speaker it can't reach;
+   * one whose source can be shared first, so the group can start at once.
+   */
+  function betterLeader(): MultiroomSpeaker | undefined {
+    const wanted = [leader, ...unreachable, ...listed.filter((s) => selected.has(key(s.udn)))];
+    const fits = speakers.filter((s) => {
+      if (!s.radioId || s === leader || s.role !== "NO_GROUP" || s.stereo.role === "SECONDARY") {
+        return false;
+      }
+      if (registry.controller(s.radioId)?.getSnapshot().connection !== "online") return false;
+      const sees = directory.reach(s.radioId);
+      return sees !== undefined && wanted.every((w) => w === s || sees.has(key(w?.udn ?? "")));
+    });
+    const shareable = (s: MultiroomSpeaker) => {
+      const other = registry.controller(s.radioId)?.getSnapshot();
+      return other?.modes.find((m) => m.key === other.modeKey)?.streamable !== 0;
+    };
+    return fits.find(shareable) ?? fits[0];
+  }
+
+  /** Leads the new group from `speaker`; the old leader joins it, as do the speakers it lists. */
+  function leadFrom(speaker: MultiroomSpeaker) {
+    if (!speaker.radioId || !leader) return;
+    const sees = directory.reach(speaker.radioId);
+    const own = key(speaker.udn);
+    setSelected((picked) => {
+      const kept = [...picked].filter((udn) => udn !== own && (!sees || sees.has(udn)));
+      return new Set([...kept, key(leader.udn)]);
+    });
+    setLeaderId(speaker.radioId);
+  }
 
   function blocked(speaker: MultiroomSpeaker): [Parameters<T>[0], MessageValues] | undefined {
     if (speaker.stereo.role === "SECONDARY") return ["groups.speaker.stereo", {}];
@@ -107,13 +162,12 @@ export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Pr
     if (!canSubmit) return;
     if (creating) {
       if (snapshot.power === false && !(await controller.setPower(true))) return;
-      if (await directory.create(snapshot.config.id, [...selected], trimmed)) onDone();
-    } else if (await directory.edit(group.id, { name: trimmed, clients: [...selected] })) {
+      if (await directory.create(snapshot.config.id, picked, trimmed)) onDone();
+    } else if (await directory.edit(group.id, { name: trimmed, clients: picked })) {
       onDone();
     }
   }
 
-  const listed = others;
   return (
     <form className="group-editor" onSubmit={submit} aria-labelledby={`${id}-title`}>
       <div className="settings__header">
@@ -132,7 +186,7 @@ export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Pr
       </div>
 
       <div className="card group-editor__card">
-        {creating && <p>{t("groups.create.hint", { name: snapshot.name })}</p>}
+        {creating && <p aria-live="polite">{t("groups.create.hint", { name: snapshot.name })}</p>}
 
         {unshareable && (
           <div className="notice notice--warn">
@@ -187,7 +241,7 @@ export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Pr
               </span>
             </span>
           </label>
-          {listed.length === 0 && <p className="muted">{t("groups.speakers.none")}</p>}
+          {others.length === 0 && <p className="muted">{t("groups.speakers.none")}</p>}
           {listed.map((speaker) => {
             const udn = key(speaker.udn);
             const checked = selected.has(udn);
@@ -212,10 +266,39 @@ export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Pr
               </label>
             );
           })}
+          {unreachable.length > 0 && (
+            <div className="unreachable">
+              <p className="unreachable__title">
+                {t("groups.unreachable.title", { leader: snapshot.name })}
+              </p>
+              {unreachable.map((speaker) => (
+                <label key={key(speaker.udn)} className="pick pick--disabled">
+                  <input type="checkbox" checked={false} disabled />
+                  <span className="pick__text">
+                    <span className="pick__name">{speaker.name || speaker.ip}</span>
+                  </span>
+                </label>
+              ))}
+              {better ? (
+                <div className="unreachable__fix">
+                  <p className="hint">{t("groups.unreachable.better", { name: better.name })}</p>
+                  <button
+                    type="button"
+                    className="button button--small"
+                    onClick={() => leadFrom(better)}
+                  >
+                    {t("groups.unreachable.lead", { name: better.name })}
+                  </button>
+                </div>
+              ) : (
+                <p className="hint">{t("groups.unreachable.why")}</p>
+              )}
+            </div>
+          )}
           <LookAgainLine look={look} />
         </fieldset>
 
-        {!creating && selected.size === 0 && <p className="hint">{t("groups.tooFew")}</p>}
+        {!creating && picked.length === 0 && <p className="hint">{t("groups.tooFew")}</p>}
 
         <div className="form-actions">
           <button type="submit" className="button" disabled={!canSubmit}>
@@ -223,7 +306,7 @@ export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Pr
               ? t("groups.applying")
               : creating
                 ? t("groups.create.submit")
-                : selected.size === 0
+                : picked.length === 0
                   ? t("groups.dissolve")
                   : t("groups.edit.submit")}
           </button>
