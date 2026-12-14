@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.5.0 (2026-12-14)
+
+- **Groups say who can join.** A speaker only adds speakers it can find on the network, so the group editor now sets apart the ones the leader can't find, and explains why: speakers on different Wi-Fi bands (2.4 and 5 GHz) sometimes can't find each other, and restarting the router usually helps.
+  - **Lead from another speaker:** when another speaker can find them all, one button makes it the leader of the new group, keeping your choices.
+- **Clearer failures:** if a speaker can't be added, Muga still adds the rest and says which one failed and why. If nobody could be added, the empty group is removed instead of being left behind.
+- **A speaker stuck in a group that no longer exists** shows it on its page, with "Leave group" to set it free.
+- **Copy details** now lists the speakers each one can find ("Sees:"), and "What Muga saw" includes group changes and the speakers that couldn't join.
+
 ## 2.4.0 (2026-12-14)
 
 - **Troubleshooting, clearer:** one row per problem ("No sound, or the wrong state", "Missing from groups"), each with its button. Progress shows in the button, and results show briefly under it.

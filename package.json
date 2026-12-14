@@ -1,6 +1,6 @@
 {
   "name": "muga",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
   "type": "module",
   "description": "Muga: a web controller for Frontier Silicon FSAPI internet radios",

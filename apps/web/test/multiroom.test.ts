@@ -23,7 +23,7 @@ async function setup(speakers = 3, saved = speakers, network: MultiroomNetworkOp
   const home = await startSimulatedHome({ speakers, network });
   homes.push(home);
   const registry = new RadioRegistry({
-    controller: { activeIntervalMs: 60_000, backgroundIntervalMs: 60_000 },
+    controller: { activeIntervalMs: 60_000, backgroundIntervalMs: 60_000, reportGapMs: 5 },
     multiroom: { intervalMs: 60_000, settleMs: 0, waits: NO_WAITS },
   });
   registries.push(registry);
@@ -157,12 +157,66 @@ describe("MultiroomDirectory", () => {
     });
     home.speakers[0]?.setBlocked(["netRemote.multiroom.device.listAll"], true);
     await directory.refresh(true);
-    const [livingId = "", kitchenId = ""] = ids;
+    const [livingId = ""] = ids;
     expect(directory.speaker(livingId)?.role).toBe("NO_GROUP");
+    expect(directory.reach(livingId)?.size).toBe(0);
 
+    // It can't add anyone it doesn't list, and the empty group it made is removed again.
+    const kitchen = home.speakers[1]?.udn ?? "";
+    expect(await directory.create(livingId, [kitchen], "Downstairs")).toBe(false);
+    expect(directory.getSnapshot().lastError).toMatchObject({
+      failed: [{ name: "Kitchen", unseen: true }],
+      undone: true,
+    });
+    expect(directory.groupOf(livingId)).toBeUndefined();
+    expect(home.speakers[0]?.get("netRemote.multiroom.group.state")).toBe(0);
+  });
+
+  it("adds the speakers it can, and says which it couldn't and why", async () => {
+    // Living room doesn't list Bedroom (as on two Wi-Fi bands that don't pass discovery).
+    const { home, registry, directory, ids } = await setup(3, 3, {
+      sees: (viewer, speaker) => !(viewer.endsWith("000001") && speaker.endsWith("000003")),
+    });
+    const [livingId = "", kitchenId = "", bedroomId = ""] = ids;
+    const [, kitchen = "", bedroom = ""] = home.speakers.map((s) => s.udn);
+    expect(directory.reach(livingId)?.has(bedroom.toUpperCase())).toBe(false);
+
+    expect(await directory.create(livingId, [kitchen, bedroom], "Downstairs")).toBe(false);
+    expect(directory.getSnapshot().lastError).toMatchObject({
+      failed: [{ name: "Bedroom", unseen: true }],
+      undone: false,
+    });
+    expect(directory.groupOf(kitchenId)?.server.radioId).toBe(livingId);
+    expect(directory.groupOf(bedroomId)).toBeUndefined();
+
+    // Both sides keep it for status reports.
+    const history = (await registry.controller(livingId)?.troubleshoot.report())?.history;
+    expect(history?.map((e) => e.text)).toEqual(
+      expect.arrayContaining([
+        'group "Downstairs": added Kitchen',
+        'group "Downstairs": couldn\'t add Bedroom (not in its list)',
+      ]),
+    );
+  });
+
+  it("finds a speaker left in a group that's gone, and takes it out", async () => {
+    const { home, directory, ids } = await setup(3, 3);
+    const [livingId = "", kitchenId = ""] = ids;
     const kitchen = home.speakers[1]?.udn ?? "";
     expect(await directory.create(livingId, [kitchen], "Downstairs")).toBe(true);
-    expect(directory.groupOf(kitchenId)?.server.radioId).toBe(livingId);
+
+    home.network.strand(kitchen);
+    await directory.refresh(true);
+    // One read could be a change in progress.
+    expect(directory.getSnapshot().stale).toEqual([]);
+    await directory.refresh(true);
+    expect(directory.getSnapshot().stale).toEqual([
+      { radioId: kitchenId, groupName: "Downstairs" },
+    ]);
+
+    expect(await directory.leaveStale(kitchenId)).toBe(true);
+    expect(home.speakers[1]?.get("netRemote.multiroom.group.state")).toBe(0);
+    expect(directory.getSnapshot().stale).toEqual([]);
   });
 
   it("shows groups at once from the speakers' own state, while their lists lag", async () => {
