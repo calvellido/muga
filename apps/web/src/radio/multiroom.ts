@@ -367,8 +367,29 @@ export class MultiroomDirectory {
             previous !== undefined &&
             previous.own.listVersion === own.listVersion &&
             now - previous.listedAt < this.opts.maxAgeMs;
-          const devices = fresh ? previous.devices : await readMultiroomDevices(source.client);
-          this.known.set(radioId, { own, devices, listedAt: fresh ? previous.listedAt : now });
+          if (fresh) {
+            this.known.set(radioId, {
+              own,
+              devices: previous.devices,
+              listedAt: previous.listedAt,
+            });
+            return;
+          }
+          try {
+            const devices = await readMultiroomDevices(source.client);
+            this.known.set(radioId, { own, devices, listedAt: now });
+          } catch (error) {
+            // No list at all: no multiroom (below).
+            if (!isFsapiError(error) || error.fsStatus === "FS_NODE_DOES_NOT_EXIST") throw error;
+            // A radio that knows of no other speaker may fail its list (FS_FAIL) while its own
+            // group nodes answer: it's still a multiroom speaker, and others can still group with
+            // it. Its list is read again next time.
+            this.known.set(radioId, {
+              own,
+              devices: previous?.devices ?? [],
+              listedAt: Number.NEGATIVE_INFINITY,
+            });
+          }
         } catch (error) {
           if (isFsapiError(error, "status") && error.fsStatus === "FS_NODE_DOES_NOT_EXIST") {
             this.without.add(radioId);

@@ -149,6 +149,22 @@ describe("MultiroomDirectory", () => {
     expect(directory.getSnapshot().speakers[2]?.udn).toBe(home.speakers[2]?.udn);
   });
 
+  it("keeps a speaker whose own list fails and that no other speaker lists", async () => {
+    // As after a power cut: Living room knows of nobody and fails its list; nobody lists it.
+    const alone = (udn: string) => udn.endsWith("000001");
+    const { home, directory, ids } = await setup(3, 3, {
+      sees: (viewer, speaker) => !alone(viewer) && !alone(speaker),
+    });
+    home.speakers[0]?.setBlocked(["netRemote.multiroom.device.listAll"], true);
+    await directory.refresh(true);
+    const [livingId = "", kitchenId = ""] = ids;
+    expect(directory.speaker(livingId)?.role).toBe("NO_GROUP");
+
+    const kitchen = home.speakers[1]?.udn ?? "";
+    expect(await directory.create(livingId, [kitchen], "Downstairs")).toBe(true);
+    expect(directory.groupOf(kitchenId)?.server.radioId).toBe(livingId);
+  });
+
   it("shows groups at once from the speakers' own state, while their lists lag", async () => {
     const { home, directory, ids } = await setup(3, 3, { listDelayMs: 60_000 });
     const [livingId = "", kitchenId = "", bedroomId = ""] = ids;

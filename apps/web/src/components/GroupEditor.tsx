@@ -6,6 +6,7 @@ import { useMultiroom, useRegistry } from "../radio/hooks.ts";
 import type { MultiroomGroup, MultiroomSpeaker } from "../radio/multiroom.ts";
 import type { RadioSnapshot } from "../radio/types.ts";
 import { Icon } from "./Icon.tsx";
+import { LookForSpeakers } from "./LookForSpeakers.tsx";
 
 type T = ReturnType<typeof useT>;
 
@@ -205,6 +206,7 @@ export function GroupEditor({ snapshot, controller, group, onClose, onDone }: Pr
               </label>
             );
           })}
+          <LookForSpeakers />
         </fieldset>
 
         {!creating && selected.size === 0 && <p className="hint">{t("groups.tooFew")}</p>}

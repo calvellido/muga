@@ -70,6 +70,8 @@ export interface RadioSimulator {
   set(path: string, value: number | string): void;
   list(path: string): SimListItem[];
   setList(path: string, items: SimListItem[]): void;
+  /** Blocked nodes answer FS_NODE_BLOCKED to reads. */
+  setBlocked(paths: readonly string[], blocked: boolean): void;
   close(): Promise<void>;
 }
 
