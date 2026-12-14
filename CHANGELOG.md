@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.0 (2026-12-14)
+
+- **Troubleshooting, clearer:** one row per problem ("No sound, or the wrong state", "Missing from groups"), each with its button. Progress shows in the button, and results show briefly under it.
+- **Copy details, much more detailed,** at any time: for the speaker and the rest of its group, how long since it last restarted, Wi-Fi link speed, free network connections, audio output gaps, what's playing with source names, Spotify status, and in a group whether audio is actually arriving (packets per second, lost packets, clock sync). It also lists what Muga saw happen lately (offline, standby, source and playback changes, failed actions), and the speaker before and after the last "Unstick".
+- **Group editor:** reads every speaker's groups as it opens, so a speaker that just appeared is there. "Missing a speaker? Look again" is now a quiet line under the speakers, and highlights any speaker it finds.
+- **Fix:** Muga asks a radio for at most 10 settings at a time. Radios refuse 11 or more, which the new details hit.
+
 ## 2.3.0 (2026-12-14)
 
 - **A speaker no longer disappears from groups** when it can't list the other speakers, as can happen after a power cut while the rest are off. It keeps its "Group" button, and the others can still add it.

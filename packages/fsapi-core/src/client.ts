@@ -36,9 +36,14 @@ export interface FsapiClientOptions {
   /** Concurrent requests per radio (the notification long-poll is not counted). */
   maxConcurrent?: number;
   /**
+   * Most nodes a GET_/SET_MULTIPLE may name; more are split into several requests. Radios answer
+   * HTTP 400 to 11 or more, however short the names (all four tested radios, ADR 0003). Default 10.
+   */
+  maxNodesPerRequest?: number;
+  /**
    * Longest path and query a GET_/SET_MULTIPLE may use; longer ones are split into several
-   * requests. Radios answer HTTP 400 past about 385 characters (a 400-byte request line, seen on
-   * an ICD2018, an SMRS30A1 and a Ruark MRx). Default 360.
+   * requests. A safety margin: the HTTP 400s once put down to length came with more than 10
+   * nodes, and 10 nodes in 480 characters work (ADR 0003). Default 360.
    */
   maxRequestLength?: number;
 }
@@ -89,6 +94,7 @@ export class FsapiClient {
   private readonly notifyTimeoutMs: number;
   private readonly queue: RequestQueue;
   private readonly maxRequestLength: number;
+  private readonly maxNodesPerRequest: number;
   private multipleVerbs = true;
 
   constructor(options: FsapiClientOptions) {
@@ -99,6 +105,7 @@ export class FsapiClient {
     this.notifyTimeoutMs = options.notifyTimeoutMs ?? 40_000;
     this.queue = new RequestQueue(options.maxConcurrent ?? 1);
     this.maxRequestLength = options.maxRequestLength ?? 360;
+    this.maxNodesPerRequest = options.maxNodesPerRequest ?? 10;
   }
 
   /** False once the radio answered GET_/SET_MULTIPLE with 404; single requests are used after that. */
@@ -373,7 +380,7 @@ export class FsapiClient {
 
   // Transport
 
-  /** Splits items into requests whose path and query fit in `maxRequestLength`. */
+  /** Splits items into requests of at most `maxNodesPerRequest` that fit in `maxRequestLength`. */
   private batches<T>(verb: Verb, items: readonly T[], toParams: (item: T) => QueryParam[]): T[][] {
     const length = (batch: readonly T[]) => {
       const url = new URL(
@@ -384,7 +391,10 @@ export class FsapiClient {
     const out: T[][] = [];
     let current: T[] = [];
     for (const item of items) {
-      if (current.length > 0 && length([...current, item]) > this.maxRequestLength) {
+      const full =
+        current.length >= this.maxNodesPerRequest ||
+        (current.length > 0 && length([...current, item]) > this.maxRequestLength);
+      if (full) {
         out.push(current);
         current = [];
       }

@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { reportText } from "../src/radio/troubleshoot.ts";
+import {
+  browserName,
+  type Reading,
+  reportText,
+  type StatusReport,
+} from "../src/radio/diagnostics.ts";
 import { simulatedRadio } from "./support.ts";
 
 const setup = simulatedRadio();
-const fast = { controller: { standbyMs: 5 } };
+const fast = { controller: { standbyMs: 5, reportGapMs: 5 } };
 
 describe("unstick speaker", () => {
   it("frees the session, then turns the radio off and on again in the same source", async () => {
@@ -30,14 +35,19 @@ describe("unstick speaker", () => {
     expect(controller.getSnapshot().troubleshoot.step).toBe("done");
   });
 
-  it("keeps a status report of the radio's playback", async () => {
+  it("keeps the speaker as it was before, and after", async () => {
     const { controller } = await setup(fast);
     await controller.troubleshoot.start();
-    const { report } = controller.getSnapshot().troubleshoot;
-    const entries = new Map(report?.entries);
-    expect(entries.get("netRemote.sys.power")).toBe("ON");
-    expect(entries.get("netRemote.multiroom.group.state")).toBe("NO_GROUP");
-    expect(entries.has("netRemote.spotify.status")).toBe(true);
+    const { unstick } = controller.getSnapshot().troubleshoot;
+    const [speaker] = unstick?.speakers ?? [];
+    expect(speaker?.first.values["netRemote.sys.power"]).toBe("ON");
+    expect(speaker?.first.values["netRemote.multiroom.group.state"]).toBe("NO_GROUP");
+    expect(speaker?.second).toBeDefined();
+    expect(unstick?.after?.values["netRemote.sys.power"]).toBe("ON");
+    const later = await controller.troubleshoot.report();
+    expect(later.history.map((e) => e.text)).toEqual(
+      expect.arrayContaining(["unstick started", "unstick done"]),
+    );
   });
 
   it("asks first when the radio is in a multiroom group", async () => {
@@ -61,10 +71,69 @@ describe("unstick speaker", () => {
     expect(sim.get("netRemote.sys.power")).toBe(1);
   });
 
-  it("formats the report for sharing", () => {
-    const text = reportText({ at: Date.UTC(2026, 10, 9, 21, 43), entries: [["a", "1"]] }, [
-      ["Muga", "2.2.0"],
-    ]);
-    expect(text).toBe("Muga: 2.2.0\nRead at: 2026-11-09T21:43:00.000Z\na: 1");
+  it("reads a report at any time, with what Muga saw happen", async () => {
+    const { controller } = await setup(fast);
+    await controller.setPower(false);
+    const report = await controller.troubleshoot.report();
+    expect(report.speakers[0]?.first.values["netRemote.sys.power"]).toBe("OFF");
+    expect(report.history.map((e) => e.text)).toContain("standby");
+  });
+});
+
+describe("report text", () => {
+  const at = new Date(2026, 11, 14, 21, 43, 0).getTime();
+  const reading = (offset: number, received: number): Reading => ({
+    at: at + offset,
+    values: {
+      "netRemote.sys.power": "ON",
+      "netRemote.sys.mode": 4_294_967_295,
+      "netRemote.play.status": "PLAYING",
+      "netRemote.sys.audio.volume": 12,
+      "netRemote.sys.audio.mute": "NOT_MUTE",
+      "netRemote.sys.net.wlan.rssi": 22,
+      "netRemote.multiroom.group.state": "CLIENT",
+      "netRemote.multiroom.group.name": "Group 1",
+      "netRemote.multiroom.device.clientIndex": 0,
+    },
+    debug: { uptime: 11_520, received, lost: 355, inSync: 1, offset: -0.00031, freeSockets: 22 },
+  });
+  const report: StatusReport = {
+    at,
+    speakers: [
+      {
+        role: "speaker",
+        name: "Kitchen",
+        host: "192.0.2.10",
+        model: "ICD2018",
+        firmware: "V2.13.21c",
+        modes: { 4: "Spotify" },
+        volumeSteps: 32,
+        first: reading(0, 1_000),
+        second: reading(3_000, 1_000),
+      },
+    ],
+    after: { at: at + 60_000, values: { "netRemote.sys.power": "ON" }, debug: {} },
+    history: [{ at: at - 60_000, text: "offline" }],
+  };
+
+  it("says what the speaker reported, with counters as rates", () => {
+    const text = reportText(report, ["Muga 2.4.0 · Chrome 158 · direct"]);
+    expect(text).toContain("Speaker: Kitchen · ICD2018 · V2.13.21c · 192.0.2.10");
+    expect(text).toContain("Up 3 h 12 min · Wi-Fi signal 22 · 22 free connections");
+    expect(text).toContain("Power on · no source of its own · PLAYING · volume 12/31 · not muted");
+    expect(text).toContain('Multiroom: member of "Group 1" (member 0)');
+    expect(text).toContain("receiving 0/s · 1000 received · 355 lost · clock in sync");
+    expect(text).toContain('After "Unstick speaker" (21:44:00):');
+    expect(text).toContain("21:42:00 offline");
+  });
+
+  it("names the browser", () => {
+    const chrome =
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
+    const safari =
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1";
+    expect(browserName(chrome)).toBe("Chrome 158");
+    expect(browserName(safari)).toBe("Safari 19");
+    expect(browserName("")).toBe("unknown browser");
   });
 });

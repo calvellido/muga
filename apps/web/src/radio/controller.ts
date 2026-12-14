@@ -8,6 +8,7 @@ import {
 import { BrowseSession, initialBrowse } from "./browse.ts";
 import { hasCap, PlayCap } from "./caps.ts";
 import { DabScanner } from "./dab.ts";
+import type { HistoryEvent } from "./diagnostics.ts";
 import { LatestWins } from "./latest.ts";
 import { GroupMixer, MIXER_NODES } from "./mixer.ts";
 import { PresetManager } from "./presets.ts";
@@ -89,6 +90,8 @@ const OPTIMISTIC_STATUS: Record<PlayAction, PlayState["status"]> = {
   PREVIOUS: undefined,
 };
 const PLAYING = new Set<unknown>(["PLAYING", "BUFFERING", "REBUFFERING"]);
+/** Events kept for status reports. */
+const HISTORY_SIZE = 40;
 
 export interface RadioControllerOptions {
   fetch?: FetchLike;
@@ -104,6 +107,8 @@ export interface RadioControllerOptions {
   dabPollMs?: number;
   /** How long "Unstick speaker" leaves the radio in standby. Default 3000 ms. */
   standbyMs?: number;
+  /** Between the two readings of a status report. Default 3000 ms. */
+  reportGapMs?: number;
   now?: () => number;
 }
 
@@ -147,7 +152,7 @@ export function initialSnapshot(config: RadioConfig): RadioSnapshot {
     dabScan: { status: "idle", found: 0 },
     settings: initialSettings(),
     mixer: undefined,
-    troubleshoot: { step: "idle", report: undefined, groupName: undefined },
+    troubleshoot: { step: "idle", groupName: undefined, unstick: undefined },
     lastError: undefined,
   };
 }
@@ -222,6 +227,7 @@ export class RadioController {
   private infoLoaded = false;
   private tick = 0;
   private lastTrackKey = "";
+  private readonly events: HistoryEvent[] = [];
 
   private readonly volumeWriter = new LatestWins<number>(
     (volume) => this.client.set("netRemote.sys.audio.volume", volume),
@@ -250,6 +256,7 @@ export class RadioController {
       navTimeoutMs: options.navTimeoutMs ?? 30_000,
       dabPollMs: options.dabPollMs ?? 1_000,
       standbyMs: options.standbyMs ?? 3_000,
+      reportGapMs: options.reportGapMs ?? 3_000,
       now: options.now ?? Date.now,
     };
     const nav: NavOptions = { pollMs: this.opts.navPollMs, timeoutMs: this.opts.navTimeoutMs };
@@ -268,6 +275,8 @@ export class RadioController {
         this.infoLoaded = false;
         this.schedule(300);
       },
+      history: () => [...this.events],
+      note: (text) => this.note(text),
       now: () => this.opts.now(),
     };
     this.presets = new PresetManager(context);
@@ -278,6 +287,7 @@ export class RadioController {
     this.mixer = new GroupMixer(context);
     this.troubleshoot = new Troubleshooter(context, this.browse, {
       standbyMs: this.opts.standbyMs,
+      reportGapMs: this.opts.reportGapMs,
     });
   }
 
@@ -656,6 +666,34 @@ export class RadioController {
     else this.update({ lastError });
   }
 
+  /** Records what changed, in words, for status reports. */
+  private observe(patch: Partial<RadioSnapshot>): void {
+    const s = this.snapshot;
+    if (patch.connection && patch.connection !== s.connection) this.note(patch.connection);
+    if (patch.power !== undefined && s.power !== undefined && patch.power !== s.power) {
+      this.note(patch.power ? "power on" : "standby");
+    }
+    if (patch.modeKey !== undefined && s.modeKey !== undefined && patch.modeKey !== s.modeKey) {
+      const label = s.modes.find((m) => m.key === patch.modeKey)?.label.trim();
+      this.note(`source ${label || patch.modeKey}`);
+    }
+    if (patch.lastError && patch.lastError !== s.lastError) {
+      const { action, kind, message } = patch.lastError;
+      this.note(`${action} failed (${kind}): ${message}`);
+    }
+    const play = patch.play;
+    if (play && play.status !== s.play.status && play.status !== undefined) {
+      this.note(`play ${play.status}${play.name ? ` "${play.name}"` : ""}`);
+    } else if (play?.name && play.name !== s.play.name) {
+      this.note(`now "${play.name}"`);
+    }
+  }
+
+  private note(text: string): void {
+    this.events.push({ at: this.opts.now(), text });
+    if (this.events.length > HISTORY_SIZE) this.events.shift();
+  }
+
   private updatePlay(patch: Partial<PlayState>): void {
     const play = this.snapshot.play;
     const changed = (Object.keys(patch) as (keyof PlayState)[]).some((k) => play[k] !== patch[k]);
@@ -666,6 +704,7 @@ export class RadioController {
     const current = this.snapshot as unknown as Record<string, unknown>;
     const changed = Object.entries(patch).some(([k, v]) => current[k] !== v);
     if (!changed) return;
+    this.observe(patch);
     this.snapshot = { ...this.snapshot, ...patch };
     for (const listener of this.listeners) listener();
   }
