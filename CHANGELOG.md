@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.5.1 (2026-12-14)
+
+- **Docs:** troubleshooting in the README, with what to do when speakers can't be grouped (usually Wi-Fi bands; restarting the router helps). ADR 0020 records troubleshooting and status reports, ADR 0008 what was learned about groups across Wi-Fi bands, and "Radio firmware wishes" adds a safe restart and finding speakers across bands.
+
 ## 2.5.0 (2026-12-14)
 
 - **Groups say who can join.** A speaker only adds speakers it can find on the network, so the group editor now sets apart the ones the leader can't find, and explains why: speakers on different Wi-Fi bands (2.4 and 5 GHz) sometimes can't find each other, and restarting the router usually helps.
