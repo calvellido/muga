@@ -16,6 +16,7 @@ import type { ClockSource, RadioSnapshot, UpdateCheck } from "../radio/types.ts"
 import { APP_VERSION } from "../version.ts";
 import { ChipGroup } from "./ChipGroup.tsx";
 import { Icon } from "./Icon.tsx";
+import { LookForSpeakers } from "./LookForSpeakers.tsx";
 import { NetworkCard, PinCard } from "./NetworkSettings.tsx";
 
 interface Props {
@@ -558,6 +559,8 @@ function TroubleshootCard({ snapshot, controller }: Props) {
           </p>
         )}
       </div>
+      <p className="hint">{t("settings.troubleshoot.lookHint")}</p>
+      <LookForSpeakers />
     </div>
   );
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0 (2026-12-14)
+
+- **A speaker no longer disappears from groups** when it can't list the other speakers, as can happen after a power cut while the rest are off. It keeps its "Group" button, and the others can still add it.
+- **Look for speakers again,** in the group editor and in each speaker's settings ("Troubleshooting"): reads every speaker's groups and the speakers each one knows of right away, instead of waiting for the next check.
+
 ## 2.2.0 (2026-11-09)
 
 - **Unstick speaker,** in each speaker's settings ("Troubleshooting"), for a speaker that says it's playing but stays silent. Muga ends the speaker's connection with any app, then puts it in standby and turns it back on in the same source. If the speaker is in a group, Muga asks first, since the group's other speakers may go quiet too.
