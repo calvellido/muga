@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.1 (2026-12-23)
+
+- **Docs:** "Reconnect to Wi-Fi" tried on a real speaker through Muga: a Ruark MRx on the other Wi-Fi band reconnected without restarting, and then found all the other speakers (ADR 0008).
+
 ## 2.6.0 (2026-12-23)
 
 - **Reconnect to Wi-Fi,** for a speaker that can't be grouped because it's on the other Wi-Fi band. Muga makes the speaker reconnect, with its settings unchanged, and the router may then put it on the band the others use. It's in the group editor, under the speakers the leader can't find, and in the speaker's Troubleshooting.

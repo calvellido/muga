@@ -130,6 +130,7 @@ On 2026-12-23, with the user's permission, on the Ruark MRx, which band steering
 - **The band after a real reconnect** was 2.4 GHz once in 9 tries, plus once in the user's one try; 5 GHz the rest. So, with this router, about one try in five, and none in a run of 10 tries 2 minutes apart, of which the first restarted it.
 - **Joining a given scan entry** (`setPassphrase`, `selectAP`, `commitChanges`): entry keys change with every scan, so one is picked just before. One try moved it to 5 GHz, one restarted it, and the rest did nothing.
 - **Fixed address and back to automatic,** as the user did: 4 reconnects, the last of them on 2.4 GHz.
+- **Through Muga 2.6.0, the same afternoon,** the user's "Reconnect to Wi-Fi" on the Ruark worked: afterwards it listed all three other speakers. It hadn't restarted: its uptime, almost 7 hours, went back to the restart in the morning's run, so the period of being ignored had long passed.
 
 ## The simulator
 
