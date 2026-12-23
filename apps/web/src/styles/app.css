@@ -1176,6 +1176,21 @@ input {
   color: var(--danger);
 }
 
+/* Didn't help this time, but nothing went wrong. */
+.fix__result--note {
+  align-items: flex-start;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.fix__result svg {
+  flex: none;
+}
+
+.fix__result--note svg {
+  margin-block-start: 2px;
+}
+
 .fix__footer {
   padding-block-start: 12px;
   border-block-start: 1px solid var(--border);

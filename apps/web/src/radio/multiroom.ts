@@ -196,6 +196,8 @@ export class MultiroomDirectory {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private current: Promise<void> | undefined;
   private forceNext = false;
+  /** Who each saved speaker sees, as last shown: `reach` changes without the speakers changing. */
+  private shownReach = "";
 
   constructor(
     private readonly host: MultiroomHost,
@@ -620,10 +622,13 @@ export class MultiroomDirectory {
         .sort((a, b) => (a.clientNumber ?? 99) - (b.clientNumber ?? 99));
       groups.push({ id: speaker.groupId, name: speaker.groupName, server: speaker, clients });
     }
+    const reach = JSON.stringify(ids.map((id) => [...(this.known.get(id)?.sees ?? [])].sort()));
     const same =
       this.snapshot.status === "ready" &&
+      reach === this.shownReach &&
       JSON.stringify([all, groups]) ===
         JSON.stringify([this.snapshot.speakers, this.snapshot.groups]);
+    this.shownReach = reach;
     if (!same) this.update({ status: "ready", speakers: all, groups });
   }
 

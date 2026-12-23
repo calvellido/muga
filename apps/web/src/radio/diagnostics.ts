@@ -104,6 +104,14 @@ const DEBUG_NODES = {
 
 type DebugName = keyof typeof DEBUG_NODES;
 
+/** Seconds since the radio started; undefined when it doesn't say. */
+export async function readUptime(client: FsapiClient): Promise<number | undefined> {
+  const raw = await client.getMultipleRaw([DEBUG_NODES.uptime]).catch(() => new Map());
+  const entry = raw.get(DEBUG_NODES.uptime);
+  const value = entry && !isFsapiError(entry) ? Number(entry.text.trim()) : Number.NaN;
+  return Number.isFinite(value) ? value : undefined;
+}
+
 /** `sys.mode` when a group member plays its leader's stream. */
 const NO_MODE = 4_294_967_295;
 

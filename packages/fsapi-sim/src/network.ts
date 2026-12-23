@@ -33,6 +33,8 @@ export interface NetworkOptions {
   /** How long a Wi-Fi scan takes. */
   scanMs: number;
   later(ms: number, fn: () => void): void;
+  /** After a `sys.net.commitChanges`, as the radio reconnects. */
+  committed?(): void;
 }
 
 export interface SimNetwork {
@@ -169,6 +171,7 @@ export function createNetwork(state: SimState, options: NetworkOptions): SimNetw
             if (found) state.set("netRemote.sys.net.wlan.rssi", found.signal);
           }
           pending = {};
+          options.committed?.();
           return undefined;
         }
         default:

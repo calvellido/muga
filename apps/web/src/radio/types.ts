@@ -118,6 +118,29 @@ export interface TroubleshootState {
   groupName: string | undefined;
   /** The last "Unstick speaker": the speaker before it and after. */
   unstick: StatusReport | undefined;
+  /** "Reconnect to Wi-Fi". */
+  wifi: WifiReconnect;
+}
+
+/**
+ * "Reconnect to Wi-Fi", for a speaker the others can't find because it's on the other Wi-Fi band
+ * (ADR 0008). The router picks the band as it reconnects, so it may or may not help.
+ */
+export interface WifiReconnect {
+  /**
+   * leaving: settings reapplied, waiting for it to drop off; returning: off the network;
+   * listening: back, waiting for it to find the other speakers.
+   */
+  step: "idle" | "leaving" | "returning" | "listening" | "done";
+  /**
+   * When done. finds: it finds every speaker it was asked about; missing: it reconnected, but
+   * not to them; restarted: it restarted instead, and doesn't find them all; ignored: it stayed
+   * connected; lost: it didn't come back; wired: no Wi-Fi to reconnect; failed: the radio
+   * refused.
+   */
+  outcome?: "finds" | "missing" | "restarted" | "ignored" | "lost" | "wired" | "failed";
+  /** The speakers it still can't find, by name. */
+  missing: string[];
 }
 
 export interface DeviceInfo {

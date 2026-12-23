@@ -7,6 +7,7 @@ import type { MultiroomGroup, MultiroomSpeaker } from "../radio/multiroom.ts";
 import type { RadioSnapshot } from "../radio/types.ts";
 import { Icon } from "./Icon.tsx";
 import { LookAgainLine, useLookAgain } from "./LookForSpeakers.tsx";
+import { ReconnectButton, ReconnectResult } from "./ReconnectWifi.tsx";
 
 type T = ReturnType<typeof useT>;
 
@@ -35,7 +36,7 @@ export function nextGroupName(t: T, taken: (name: string) => boolean): string {
  * Picks the speakers of a group and its name. Speakers that can't join say why: another
  * multiroom version, a stereo pair, leading another group, or a full group. Speakers the leader
  * doesn't list are set apart, since radios only add speakers they list; a new group can be led
- * from a speaker that lists them all instead.
+ * from a speaker that lists them all instead, or a speaker reconnected to Wi-Fi.
  */
 export function GroupEditor({
   snapshot: page,
@@ -86,6 +87,12 @@ export function GroupEditor({
   const listed = others.filter(reachable);
   const unreachable = others.filter((s) => !reachable(s));
   const better = creating && unreachable.length > 0 ? betterLeader() : undefined;
+  // Reconnecting a speaker to Wi-Fi may move it to the others' band (ADR 0008): the leader when
+  // it finds nobody, else the ones it can't find. Not one in a group, which would drop out of it.
+  const strays = reach?.size === 0 ? [leader] : unreachable;
+  const reconnectable = strays.flatMap((s) =>
+    s?.radioId && s.role === "NO_GROUP" ? [s.radioId] : [],
+  );
   // A picked speaker the leader stopped listing would only fail: it isn't sent.
   const picked = [...selected].filter((udn) => listed.some((s) => key(s.udn) === udn));
   const full = picked.length >= MAX_GROUP_CLIENTS;
@@ -291,9 +298,25 @@ export function GroupEditor({
                   </button>
                 </div>
               ) : (
-                <p className="hint">{t("groups.unreachable.why")}</p>
+                <>
+                  <p className="hint">{t("groups.unreachable.why")}</p>
+                  {reconnectable.length > 0 && (
+                    <div className="unreachable__fix">
+                      <p className="hint">{t("reconnect.editorHint")}</p>
+                      {reconnectable.map((radioId) => (
+                        <ReconnectButton key={radioId} radioId={radioId} named />
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </div>
+          )}
+          {/* Outside the box above, which goes once the speakers find each other. */}
+          {speakers.map((speaker) =>
+            speaker.radioId ? (
+              <ReconnectResult key={key(speaker.udn)} radioId={speaker.radioId} />
+            ) : null,
           )}
           <LookAgainLine look={look} />
         </fieldset>

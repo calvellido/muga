@@ -49,14 +49,24 @@ A multiroom group is one speaker, the **server**, streaming to up to four **clie
 8. **A leader only adds speakers it lists.** `group.addClient` with a speaker missing from the server's own list fails at once with FS_FAIL, though everything after joining goes straight between the two speakers (checked 2026-12-14). So:
    - **The editor sets those speakers apart,** under "<leader> can't find these speakers", with why: speakers on different Wi-Fi bands sometimes can't find each other, and a router restart usually helps. Only speakers the leader lists are sent.
    - **Another leader:** when creating a group, if another saved speaker lists the leader and all of those, "Lead from <name>" makes it the leader in place. It keeps the picks, adds the old leader as a member, and prefers a speaker whose source can be shared.
-   - **What a speaker lists** is `MultiroomDirectory.reach`: an FS_FAIL list counts as knowing nobody, and any other failure as not known.
+   - **What a speaker lists** is `MultiroomDirectory.reach`: an FS_FAIL list counts as knowing nobody, and any other failure as not known. A change in it alone also updates the app, so the editor moves a speaker over as soon as the leader finds it.
+   - **Reconnect to Wi-Fi:** when no other leader can reach them all, the editor offers "Reconnect <name> to Wi-Fi": for the leader when it lists nobody, else for each speaker it can't find, if it's saved and in no group. The speaker's Troubleshooting has it too, while the speaker is in no group and not on a cable (ADR 0020). See decision 11.
 9. **A change goes as far as it can, and says what it couldn't do.**
    - Every speaker that can be added is. After the first failure the server's list is read again, since the cached one can be a minute old, to tell "not in its list" from a refusal.
    - A new group that nobody could join is removed again, so no speaker is left leading an empty group.
    - The notice names who couldn't be added and why, and stays until dismissed.
    - Group changes go into the speakers' history, for status reports (ADR 0020).
 10. **A speaker stuck in a group that's gone.** A saved speaker can stay a client of a group with no server, as when its server ungroups while it's out of reach. Its own page then says so, with "Leave group": `group.destroy` sent to that speaker itself, which ungroups it (its server can't any more). It shows only after two reads in a row, about 20 s, so a change in progress doesn't count.
-11. **Left for later:**
+11. **Reconnect to Wi-Fi** (`Troubleshooter.reconnectWifi`), since the band is the router's choice and changes when a speaker reconnects:
+    1. Read `wired.interfaceEnable` (a speaker on a cable is left alone), `ipConfig.dhcp`, and the uptime (`debug.sys.uptime`, ADR 0020).
+    2. Write `ipConfig.dhcp` back as it was, then `sys.net.commitChanges` YES. No password and no Wi-Fi choice is sent, so nothing can be left half-written.
+    3. Check every 2 s that it dropped off, for up to 20 s; then that it's back, for up to 4 minutes; then read the uptime again, which is lower if it restarted.
+    4. Read its own list every 2 s, for up to 90 s, until it lists every other saved speaker that's online.
+
+    The result says one of: it now finds them all; it reconnected but still can't find some (try again); it restarted instead (it may ignore this for about 20 minutes); it didn't reconnect; it didn't come back; it's on a cable. One try per press, never retried automatically: tries in a row were what got ignored or restarted the speaker. Each step goes into the speaker's history for status reports.
+
+    Joining a given scan entry of the same network name (`selectAP`) isn't offered: it needs the password, entry keys change with every scan, and it didn't choose the band either.
+12. **Left for later:**
    - stereo pairs (`multichannel.*`), which none of the four radios tested supports: every `multichannel.*` node answers FS_NODE_DOES_NOT_EXIST, and no `dd.xml` lists the "wsa" feature UNDOK requires;
    - `multiroom.singlegroup.state`, whose meaning is unknown (doc 05 §10);
    - network optimisation (`device.transportOptimisation`), whose effect is unknown;
@@ -112,6 +122,15 @@ On 2026-12-14, with the user's permission, on the same four radios, firmware unc
 - **Stuck members:** each of those attempts left the member a client of a group that was gone. `removeClient` on the server failed. `group.destroy` on the member itself ungrouped it (decision 10).
 - **A leftover list entry is enough:** a server added a speaker it still listed from earlier, though that speaker's own discovery reached nobody.
 
+On 2026-12-23, with the user's permission, on the Ruark MRx, which band steering kept putting on 5 GHz while the other three were on 2.4 GHz:
+- **The idea, from the user:** changing its addressing from automatic to fixed in Muga made it reconnect, on 2.4 GHz, and then every group worked.
+- **Reapplying unchanged settings** (`ipConfig.dhcp` as it was, then `commitChanges`) made it reconnect, off the network for 18 to 35 s, without restarting: 8 of 8 times, while it had been up for 20 minutes or more.
+- **After a restart it ignored them** for at least 15 to 20 minutes: 21 tries in two such periods did nothing.
+- **Twice it restarted instead,** off the network for about 2.5 minutes. That's harmless, like unplugging it, but starts a period of being ignored.
+- **The band after a real reconnect** was 2.4 GHz once in 9 tries, plus once in the user's one try; 5 GHz the rest. So, with this router, about one try in five, and none in a run of 10 tries 2 minutes apart, of which the first restarted it.
+- **Joining a given scan entry** (`setPassphrase`, `selectAP`, `commitChanges`): entry keys change with every scan, so one is picked just before. One try moved it to 5 GHz, one restarted it, and the rest did nothing.
+- **Fixed address and back to automatic,** as the user did: 4 reconnects, the last of them on 2.4 GHz.
+
 ## The simulator
 
 `startSimulatedHome` (and `pnpm sim --speakers n`) starts several speakers on one multiroom network. It follows the behaviour above: lists without the speaker itself, clients with no source or name, hand-over accepted but ignored, take-over by choosing a source, group-wide standby, and the master volume as the average that moves every member alike.
@@ -122,3 +141,4 @@ These parts are approximations or options:
 - `listAll` reports simulated speakers as `127.0.0.1:<port>`, since they share one address.
 - `listDelayMs` delays list updates, and `sees` hides speakers from each other's lists, as the real radios did. A server refuses to add a speaker its list doesn't show.
 - A client can ungroup itself with `group.destroy`, and `network.strand()` leaves one a client of a group that's gone (decision 10).
+- `reconnectOnCommit()` makes a speaker drop off the network after `sys.net.commitChanges`, for a while, then come back, restarted or not, and list again with what `sees` says then. It answers `debug.sys.uptime`, the one hidden diagnostic simulated (decision 11).

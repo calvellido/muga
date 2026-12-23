@@ -19,6 +19,7 @@ export {
 } from "./profile.ts";
 export {
   type RadioSimulator,
+  type SimReconnect,
   type SimRequest,
   type SimulatorOptions,
   startSimulator,

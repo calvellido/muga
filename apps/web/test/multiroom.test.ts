@@ -72,6 +72,22 @@ describe("matchSpeaker", () => {
 });
 
 describe("MultiroomDirectory", () => {
+  it("tells the app when a speaker starts finding another", async () => {
+    let apart = true;
+    const { home, directory, ids } = await setup(2, 2, { sees: () => !apart });
+    expect(directory.reach(ids[0])?.size).toBe(0);
+    const changed = vi.fn();
+    directory.subscribe(changed);
+
+    apart = false;
+    // Any listed change makes the simulated speakers list each other again.
+    const [sim] = home.speakers;
+    sim?.set("netRemote.sys.info.friendlyName", String(sim.get("netRemote.sys.info.friendlyName")));
+    await directory.refresh(true);
+    expect(directory.reach(ids[0])?.size).toBe(1);
+    expect(changed).toHaveBeenCalled();
+  });
+
   it("lists the network's speakers, saved or not", async () => {
     const { directory, ids } = await setup(3, 2);
     const { status, speakers, groups } = directory.getSnapshot();

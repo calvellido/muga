@@ -6,7 +6,7 @@ Date: 2026-12-14. Status: accepted.
 
 - **Speakers sometimes get stuck:** a speaker says it's playing, often Spotify, and Spotify agrees, but it stays silent. The cause isn't known. Candidates are the speaker's audio or its Spotify Connect player, a session another app left behind, or a multiroom group.
 - **Muga holds no session:** it polls with the PIN only (ADR 0003), so it can neither see nor cause another app taking the radio's single session. The session also doesn't carry audio: Spotify streams from its servers to the radio's own player.
-- **No safe reboot:** the only node that reboots a radio is `sys.net.commitChanges`, and it applies whatever network settings are pending. Used with a half-written network change, it once took a radio off the network until its front panel fixed it.
+- **No safe reboot:** the only node that reboots a radio is `sys.net.commitChanges`, and it applies whatever network settings are pending. Used with a half-written network change, it once took a radio off the network until its front panel fixed it. With unchanged settings it usually only reconnects the radio, sometimes restarts it, and for a while after a restart does nothing (ADR 0008).
 - **Hidden diagnostics:** every tested radio has about 50 `netRemote.debug.*` nodes, read-only, that UNDOK doesn't know. They give uptime, free sockets, the Wi-Fi link rate, audio output gaps, multiroom packet counters and clock sync. They're missing from the catalog, which comes from UNDOK.
 
 ## Decisions
@@ -14,6 +14,7 @@ Date: 2026-12-14. Status: accepted.
 1. **A Troubleshooting card in each speaker's settings,** last, after "About this speaker". It has one row per symptom, each with its button. Progress shows in the button, and a result shows under it for 10 s.
    - **No sound, or the wrong state → "Unstick".**
    - **Missing from groups → "Look again":** reads every speaker's group state and list at once (`MultiroomDirectory.refresh(true)`). It only reads; the radios search for each other by themselves (ADR 0008).
+   - **Still can't be grouped → "Reconnect to Wi-Fi":** makes the speaker reconnect, so the router may put it on the other speakers' Wi-Fi band (ADR 0008, decision 11). Shown while the speaker is in no group and not on a cable. Its progress shows in the button too, and its result stays for a minute, since it can take minutes.
    - **"Copy details",** a link at the foot of the card, for reporting a problem.
 2. **Unstick, in order** (`Troubleshooter`):
    1. Read a status report (decision 3).
