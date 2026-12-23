@@ -44,6 +44,17 @@ export interface SimulatorOptions {
   multiroom?: MultiroomNetwork;
 }
 
+/**
+ * What a `sys.net.commitChanges` does to the connection. Real radios reconnect, restart, or
+ * ignore it (ADR 0008).
+ */
+export interface SimReconnect {
+  /** How long it stops answering. 0, the default, keeps answering, as a radio that ignores it. */
+  offlineMs: number;
+  /** It comes back restarted: `debug.sys.uptime` starts again. */
+  restart?: boolean;
+}
+
 export interface SimRequest {
   verb: string;
   node?: string;
@@ -72,6 +83,8 @@ export interface RadioSimulator {
   setList(path: string, items: SimListItem[]): void;
   /** Blocked nodes answer FS_NODE_BLOCKED to reads. */
   setBlocked(paths: readonly string[], blocked: boolean): void;
+  /** What each `sys.net.commitChanges` from now on does to the connection. */
+  reconnectOnCommit(effect: SimReconnect): void;
   close(): Promise<void>;
 }
 
@@ -99,6 +112,9 @@ const RANGES: Record<string, readonly [number, number]> = {
 };
 
 const encoder = new TextEncoder();
+
+/** The one hidden diagnostic simulated: seconds since the radio started (ADR 0020). */
+const UPTIME = "netremote.debug.sys.uptime";
 
 const XML_ENTITIES: Record<string, string> = {
   "&": "&amp;",
@@ -217,6 +233,10 @@ export async function startSimulator(options: SimulatorOptions = {}): Promise<Ra
   let waiter: { res: ServerResponse; timer: NodeJS.Timeout } | undefined;
   const requests: SimRequest[] = [];
   let baseUrl = "";
+  // Up for an hour already, as a radio found on the network usually is.
+  let startedAt = Date.now() - 3_600_000;
+  let offlineUntil = 0;
+  let reconnect: SimReconnect = { offlineMs: 0 };
 
   const endWaiter = (httpStatus: number, body = "") => {
     if (!waiter) return;
@@ -298,6 +318,18 @@ export async function startSimulator(options: SimulatorOptions = {}): Promise<Ra
           }, ms);
           timers.add(timer);
         },
+        committed() {
+          const { offlineMs, restart } = reconnect;
+          if (offlineMs <= 0) return;
+          offlineUntil = Date.now() + offlineMs;
+          endWaiter(404);
+          const timer = setTimeout(() => {
+            timers.delete(timer);
+            if (restart) startedAt = Date.now();
+            link?.rejoin();
+          }, offlineMs);
+          timers.add(timer);
+        },
       })
     : undefined;
 
@@ -308,6 +340,12 @@ export async function startSimulator(options: SimulatorOptions = {}): Promise<Ra
   };
 
   const getEntryXml = (node: string): { status: string; value?: string } => {
+    if (node.toLowerCase() === UPTIME) {
+      return {
+        status: "FS_OK",
+        value: `<u32>${Math.floor((Date.now() - startedAt) / 1000)}</u32>`,
+      };
+    }
     const entry = known(node);
     if (!entry) return { status: "FS_NODE_DOES_NOT_EXIST" };
     if (blocked.has(entry.path)) return { status: "FS_NODE_BLOCKED" };
@@ -355,6 +393,11 @@ export async function startSimulator(options: SimulatorOptions = {}): Promise<Ra
   };
 
   const server = createServer((req, res) => {
+    // Reconnecting after a commit: off the network.
+    if (Date.now() < offlineUntil) {
+      req.socket.destroy();
+      return;
+    }
     const url = new URL(req.url ?? "/", "http://sim");
     if (url.pathname === "/artwork.svg") {
       return send(res, 200, artworkSvg(url.searchParams.get("name") ?? ""), "image/svg+xml");
@@ -530,6 +573,9 @@ export async function startSimulator(options: SimulatorOptions = {}): Promise<Ra
     },
     requests,
     ...state,
+    reconnectOnCommit(effect) {
+      reconnect = effect;
+    },
     close() {
       link?.leave();
       link = undefined;

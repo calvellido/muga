@@ -13,7 +13,7 @@ import { LatestWins } from "./latest.ts";
 import { GroupMixer, MIXER_NODES } from "./mixer.ts";
 import { PresetManager } from "./presets.ts";
 import { initialSettings, SettingsManager } from "./settings.ts";
-import { Troubleshooter } from "./troubleshoot.ts";
+import { type ReconnectTimings, Troubleshooter } from "./troubleshoot.ts";
 import { FmTuner } from "./tuner.ts";
 import type {
   ActionError,
@@ -109,6 +109,8 @@ export interface RadioControllerOptions {
   standbyMs?: number;
   /** Between the two readings of a status report. Default 3000 ms. */
   reportGapMs?: number;
+  /** "Reconnect to Wi-Fi" timings; defaults in `Troubleshooter`. */
+  reconnect?: Partial<ReconnectTimings>;
   now?: () => number;
 }
 
@@ -152,7 +154,12 @@ export function initialSnapshot(config: RadioConfig): RadioSnapshot {
     dabScan: { status: "idle", found: 0 },
     settings: initialSettings(),
     mixer: undefined,
-    troubleshoot: { step: "idle", groupName: undefined, unstick: undefined },
+    troubleshoot: {
+      step: "idle",
+      groupName: undefined,
+      unstick: undefined,
+      wifi: { step: "idle", missing: [] },
+    },
     lastError: undefined,
   };
 }
@@ -257,6 +264,7 @@ export class RadioController {
       dabPollMs: options.dabPollMs ?? 1_000,
       standbyMs: options.standbyMs ?? 3_000,
       reportGapMs: options.reportGapMs ?? 3_000,
+      reconnect: options.reconnect ?? {},
       now: options.now ?? Date.now,
     };
     const nav: NavOptions = { pollMs: this.opts.navPollMs, timeoutMs: this.opts.navTimeoutMs };
@@ -288,6 +296,7 @@ export class RadioController {
     this.troubleshoot = new Troubleshooter(context, this.browse, {
       standbyMs: this.opts.standbyMs,
       reportGapMs: this.opts.reportGapMs,
+      reconnect: this.opts.reconnect,
     });
   }
 

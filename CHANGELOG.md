@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0 (2026-12-23)
+
+- **Reconnect to Wi-Fi,** for a speaker that can't be grouped because it's on the other Wi-Fi band. Muga makes the speaker reconnect, with its settings unchanged, and the router may then put it on the band the others use. It's in the group editor, under the speakers the leader can't find, and in the speaker's Troubleshooting.
+  - **It says what happened:** the speaker now finds all your speakers; it reconnected but still can't find some; it restarted instead; or it didn't reconnect. The speaker goes silent for about half a minute.
+  - **It may take a few tries.** The router picks the band, and a speaker that restarted in the last 20 minutes or so may ignore this.
+- **Fix:** the group editor now moves a speaker out of "can't find these speakers" as soon as the leader finds it, instead of at the next change to the speakers or groups.
+
 ## 2.5.1 (2026-12-14)
 
 - **Docs:** troubleshooting in the README, with what to do when speakers can't be grouped (usually Wi-Fi bands; restarting the router helps). ADR 0020 records troubleshooting and status reports, ADR 0008 what was learned about groups across Wi-Fi bands, and "Radio firmware wishes" adds a safe restart and finding speakers across bands.

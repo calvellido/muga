@@ -20,6 +20,7 @@ import { ChipGroup } from "./ChipGroup.tsx";
 import { Icon } from "./Icon.tsx";
 import { RESULT_MS, useLookAgain } from "./LookForSpeakers.tsx";
 import { NetworkCard, PinCard } from "./NetworkSettings.tsx";
+import { ReconnectButton, ReconnectResult } from "./ReconnectWifi.tsx";
 
 interface Props {
   snapshot: RadioSnapshot;
@@ -474,7 +475,10 @@ function DeviceCard({ snapshot, controller }: Props) {
   );
 }
 
-/** "Unstick speaker", "Look for speakers again" and "Copy details" (`Troubleshooter`). */
+/**
+ * "Unstick speaker", "Look for speakers again", "Reconnect to Wi-Fi" and "Copy details"
+ * (`Troubleshooter`).
+ */
 function TroubleshootCard({ snapshot, controller }: Props) {
   const t = useT();
   const registry = useRegistry();
@@ -487,6 +491,10 @@ function TroubleshootCard({ snapshot, controller }: Props) {
   const busy = ["checking", "reconnecting", "restarting", "verifying"].includes(step);
   const finished = step === "done" || step === "failed";
   const online = snapshot.connection === "online";
+  // A speaker in a group can be grouped; one on a cable has no Wi-Fi band to change.
+  const canReconnect =
+    snapshot.settings.network?.connection !== "ethernet" &&
+    !groups.some((g) => [g.server, ...g.clients].some((s) => s.radioId === id));
 
   useEffect(() => {
     if (!finished) return;
@@ -624,6 +632,17 @@ function TroubleshootCard({ snapshot, controller }: Props) {
             </p>
           )}
         </div>
+
+        {canReconnect && (
+          <div className="fix">
+            <div className="fix__text">
+              <p className="fix__title">{t("reconnect.title")}</p>
+              <p className="hint">{t("reconnect.hint")}</p>
+            </div>
+            <ReconnectButton radioId={id} />
+            <ReconnectResult radioId={id} />
+          </div>
+        )}
       </div>
 
       <p className="hint fix__footer">

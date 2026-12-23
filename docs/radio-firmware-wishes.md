@@ -50,5 +50,6 @@ Muga works within what the radios' firmware offers. These changes to that firmwa
 - **Adding a speaker by address:** `group.addClient` taking an IP address, or a UDN the radio then looks up with a unicast SSDP search, so the server needn't have found it by multicast;
 - **Answering unicast discovery into the list:** a radio that receives a unicast M-SEARCH reply or NOTIFY from another speaker adds it to `multiroom.device.listAll`, so an app or a small relay at home can introduce speakers to each other;
 - **Reporting the connection:** the band, channel and access point address (BSSID) next to `sys.net.wlan.rssi`, so an app can say "these speakers are on different bands";
-- **Keeping to one band:** a setting to stay on 2.4 GHz, which every speaker in a home can reach.
+- **Keeping to one band:** a setting to stay on 2.4 GHz, which every speaker in a home can reach;
+- **Joining a given band:** `selectAP` keys that last from one scan to the next, with the band or BSSID in `scanList`, so an app can move a speaker to the other speakers' band. Muga's "Reconnect to Wi-Fi" can only make it reconnect and hope: with one router, it landed on the wanted band about one try in five.
 

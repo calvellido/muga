@@ -16,6 +16,8 @@ export interface MultiroomLink {
   apply(path: string, value: number | string): string | undefined;
   /** Something set a value (a behavior, or the test): keep the group in step. */
   changed(path: string): void;
+  /** The speaker reconnected to the network: the speakers list each other again, as `sees` says now. */
+  rejoin(): void;
   leave(): void;
 }
 
@@ -413,6 +415,7 @@ export function createMultiroomNetwork(options: MultiroomNetworkOptions = {}): M
           if (group?.server === member && path === "netRemote.play.status") follow(group);
           if (LISTED.has(path) || path === "netRemote.sys.mode") publish();
         },
+        rejoin: publish,
         leave() {
           const group = member.group;
           if (group?.server === member) dissolve(group);

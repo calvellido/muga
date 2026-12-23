@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { type SimReconnect, type SimulatedHome, startSimulatedHome } from "@muga/fsapi-sim";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   browserName,
   type Reading,
   reportText,
   type StatusReport,
 } from "../src/radio/diagnostics.ts";
+import { RadioRegistry } from "../src/radio/registry.ts";
 import { simulatedRadio } from "./support.ts";
 
 const setup = simulatedRadio();
@@ -137,5 +139,108 @@ describe("report text", () => {
     expect(browserName(chrome)).toBe("Chrome 158");
     expect(browserName(safari)).toBe("Safari 19");
     expect(browserName("")).toBe("unknown browser");
+  });
+});
+
+describe("reconnect to Wi-Fi", () => {
+  const homes: SimulatedHome[] = [];
+  const registries: RadioRegistry[] = [];
+  afterEach(async () => {
+    for (const r of registries.splice(0)) r.stop();
+    await Promise.all(homes.splice(0).map((h) => h.close()));
+  });
+
+  /**
+   * Three speakers; the first on the 5 GHz band, where the others, on 2.4 GHz, can't find it.
+   * `effect`: what the first does when its settings are committed.
+   */
+  async function setup(effect: SimReconnect) {
+    let firstBand = 5;
+    const band = (udn: string) => (udn.endsWith("000001") ? firstBand : 2.4);
+    const home = await startSimulatedHome({
+      speakers: 3,
+      network: { sees: (viewer, speaker) => band(viewer) === band(speaker) },
+    });
+    homes.push(home);
+    const [first, ...rest] = home.speakers;
+    if (!first) throw new Error("no speakers");
+    first.reconnectOnCommit(effect);
+    const registry = new RadioRegistry({
+      controller: {
+        activeIntervalMs: 60_000,
+        backgroundIntervalMs: 60_000,
+        reconnect: { probeMs: 10, leaveMs: 300, returnMs: 600, listenMs: 300 },
+      },
+      multiroom: { intervalMs: 60_000, settleMs: 0 },
+    });
+    registries.push(registry);
+    const ids: string[] = [];
+    for (const sim of home.speakers) ids.push((await registry.connect(sim.host)).id);
+    await Promise.all(ids.map((id) => registry.controller(id)?.refreshNow()));
+    const controller = registry.controller(ids[0]);
+    if (!controller) throw new Error("not connected");
+    const expected = rest.map((sim) => ({
+      udn: sim.udn,
+      name: String(sim.get("netRemote.sys.info.friendlyName")),
+    }));
+    /** The router puts it on the other band as it reconnects. */
+    const moveTo = (to: number) => {
+      firstBand = to;
+    };
+    return { first, controller, expected, moveTo };
+  }
+
+  it("reapplies the settings as they are, and says when it then finds every speaker", async () => {
+    const { first, controller, expected, moveTo } = await setup({ offlineMs: 50 });
+    const reconnecting = controller.troubleshoot.reconnectWifi(expected);
+    moveTo(2.4);
+    await reconnecting;
+
+    expect(controller.getSnapshot().troubleshoot.wifi).toEqual({
+      step: "done",
+      outcome: "finds",
+      missing: [],
+    });
+    expect(first.networkCommits).toEqual([expect.objectContaining({ dhcp: true, wifi: true })]);
+    expect(first.networkCommits[0]?.ssid).toBeUndefined();
+    const { history } = await controller.troubleshoot.report();
+    expect(history.map((e) => e.text)).toEqual(
+      expect.arrayContaining(["Wi-Fi reconnect started", "Wi-Fi reconnect: finds"]),
+    );
+  });
+
+  it("names the speakers it still can't find, back on the same band", async () => {
+    const { controller, expected } = await setup({ offlineMs: 50 });
+    await controller.troubleshoot.reconnectWifi(expected);
+    expect(controller.getSnapshot().troubleshoot.wifi).toEqual({
+      step: "done",
+      outcome: "missing",
+      missing: expected.map((s) => s.name),
+    });
+  });
+
+  it("tells a restart from a reconnect", async () => {
+    const { controller, expected } = await setup({ offlineMs: 50, restart: true });
+    await controller.troubleshoot.reconnectWifi(expected);
+    expect(controller.getSnapshot().troubleshoot.wifi.outcome).toBe("restarted");
+  });
+
+  it("says when the speaker ignored it, or didn't come back", async () => {
+    const ignored = await setup({ offlineMs: 0 });
+    await ignored.controller.troubleshoot.reconnectWifi(ignored.expected);
+    expect(ignored.first.networkCommits).toHaveLength(1);
+    expect(ignored.controller.getSnapshot().troubleshoot.wifi.outcome).toBe("ignored");
+
+    const lost = await setup({ offlineMs: 2_000 });
+    await lost.controller.troubleshoot.reconnectWifi(lost.expected);
+    expect(lost.controller.getSnapshot().troubleshoot.wifi.outcome).toBe("lost");
+  });
+
+  it("leaves a speaker on a cable alone", async () => {
+    const { first, controller, expected } = await setup({ offlineMs: 50 });
+    first.set("netRemote.sys.net.wired.interfaceEnable", "INTERFACE_ENABLE");
+    await controller.troubleshoot.reconnectWifi(expected);
+    expect(controller.getSnapshot().troubleshoot.wifi.outcome).toBe("wired");
+    expect(first.networkCommits).toEqual([]);
   });
 });
